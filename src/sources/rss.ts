@@ -3,7 +3,7 @@ import { bodyMatches } from "./legistar";
 
 /**
  * Agenda feeds that list one entry per posted agenda, each linking to a PDF:
- * CivicPlus AgendaCenter (/RSSFeed.aspx?ModID=58&CID=All-agendas.xml) and
+ * CivicPlus AgendaCenter (/RSSFeed.aspx?ModID=65&CID=All-0; module 58 is the events calendar) and
  * Granicus (/ViewPublisherRSS.php?view_id=N&mode=agendas).
  * The model reads each PDF and lists its land-use items.
  */

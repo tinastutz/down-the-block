@@ -7,7 +7,7 @@ import { nowIso } from "../util";
  * the monthly sitemap, fetch notices we haven't seen, and keep the ones in Contra Costa County.
  */
 const BASE = "https://ceqanet.lci.ca.gov";
-const MAX_FETCHES_PER_RUN = 250;
+const MAX_FETCHES_PER_RUN = 500;
 
 export function htmlToText(html: string): string {
   return html
