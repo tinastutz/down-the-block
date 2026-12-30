@@ -104,3 +104,12 @@ CREATE TABLE IF NOT EXISTS inbox (
   status TEXT NOT NULL,      -- ignored | not_planning | read | error
   note TEXT
 );
+
+CREATE TABLE IF NOT EXISTS email_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sent_at TEXT NOT NULL,
+  to_addr TEXT NOT NULL,
+  subject TEXT,
+  ok INTEGER NOT NULL,
+  reason TEXT
+);

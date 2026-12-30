@@ -100,7 +100,8 @@ async function subscribe(req: Request, env: Env): Promise<Response> {
     html: emailLayout(env, `<p style="margin-top:0">Confirm that you want an email when a land-use hearing is coming up within ${radius} mile of ${h(g.matched)}.</p><p><a href="${h(confirmUrl)}" style="display:inline-block;background:#1f2328;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Confirm my alerts</a></p><p>If you didn't sign up, ignore this email.</p>`),
     text: `Confirm your alerts for ${g.matched}: ${confirmUrl}\n\nIf you didn't sign up, ignore this email.\n${env.MAILING_ADDRESS ?? ""}`,
   });
-  const note = r.sent ? "" : ` <span class="note">(Preview mode: no email was sent. <a href="/confirm?t=${token}">Confirm here instead</a>.)</span>`;
+  const why = env.SITE_LIVE === "true" ? "" : ` Reason: ${h(r.reason ?? "unknown")}.`;
+  const note = r.sent ? "" : ` <span class="note">(No email was sent.${why} <a href="/confirm?t=${token}">Confirm here instead</a>.)</span>`;
   return html(message(env, "Check your email", `We sent a link to ${h(email)} to confirm alerts for ${h(g.matched)}.${note}`));
 }
 
@@ -139,6 +140,7 @@ async function adminPage(env: Env): Promise<Response> {
   const recent = await env.DB.prepare(`SELECT i.id, i.headline, i.raw_title, i.addresses, i.geocode_match, i.review, m.starts_at, m.jurisdiction, m.agenda_url
     FROM items i JOIN meetings m ON m.id = i.meeting_id WHERE i.is_land_use = 1 ORDER BY i.review IS NOT NULL, m.starts_at LIMIT 40`).all<{ id: string; headline: string; raw_title: string; addresses: string; geocode_match: string | null; review: string | null; starts_at: string; jurisdiction: string; agenda_url: string | null }>();
   const errors = await env.DB.prepare("SELECT id, error FROM items WHERE status = 'error' ORDER BY first_seen DESC LIMIT 10").all<{ id: string; error: string }>();
+  const mail = await env.DB.prepare("SELECT sent_at, to_addr, subject, ok, reason FROM email_log ORDER BY id DESC LIMIT 10").all<{ sent_at: string; to_addr: string; subject: string; ok: number; reason: string | null }>();
   const inbox = await env.DB.prepare("SELECT received_at, from_addr, subject, jurisdiction, status, note FROM inbox ORDER BY id DESC LIMIT 15").all<{ received_at: string; from_addr: string; subject: string; jurisdiction: string | null; status: string; note: string }>();
   const accuracy = lu.reviewed ? `${Math.round((100 * lu.ok) / lu.reviewed)}% of ${lu.reviewed} checked` : "none checked yet";
   const reviewForm = (id: string) => ["ok", "wrong_address", "wrong_date", "wrong_summary", "not_land_use"]
@@ -154,6 +156,7 @@ async function adminPage(env: Env): Promise<Response> {
 ${recent.results.map((r) => `<tr><td>${h(r.starts_at.slice(0, 10))}<br>${h(JURISDICTION_NAMES[r.jurisdiction] ?? r.jurisdiction)}</td><td><b>${h(r.headline)}</b><br><span class="note">${h(r.raw_title.slice(0, 200))}</span><br>Address: ${h(JSON.parse(r.addresses || "[]").join("; ") || "none")} → ${h(r.geocode_match ?? "not placed")}
 ${r.agenda_url ? `<br><a href="${h(r.agenda_url)}">agenda</a>` : ""}</td><td>${r.review ? h(r.review) : reviewForm(r.id)}</td></tr>`).join("")}</table></div>
 <div class="card"><h2>Sources</h2><ul>${SOURCES.map((s) => `<li>${h(s.jurisdictionName)}: ${h(s.kind)} ${s.enabled ? "" : "(off)"} ${s.note ? `<span class="note">${h(s.note)}</span>` : ""}</li>`).join("")}</ul>
+<h2>Emails sent</h2>${mail.results.length ? `<table>${mail.results.map((m) => `<tr><td>${h(m.sent_at.slice(0, 16))}</td><td>${h(m.to_addr)}<br><span class="note">${h(m.subject)}</span></td><td>${m.ok ? "sent" : `not sent <span class="note">${h(m.reason ?? "")}</span>`}</td></tr>`).join("")}</table>` : `<p class="note">No emails tried yet.</p>`}
 <h2>Agenda notice emails</h2>${inbox.results.length ? `<table>${inbox.results.map((m) => `<tr><td>${h(m.received_at.slice(0, 16))}</td><td>${h(m.from_addr)}<br><span class="note">${h(m.subject)}</span></td><td>${h(m.jurisdiction ?? "")}</td><td>${h(m.status)} <span class="note">${h(m.note)}</span></td></tr>`).join("")}</table>` : `<p class="note">None received yet.</p>`}
 ${errors.results.length ? `<h2>Recent errors</h2><ul>${errors.results.map((e) => `<li><code>${h(e.id)}</code> ${h(e.error)}</li>`).join("")}</ul>` : ""}</div>`;
   return html(`<!doctype html><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard</title><style>body{font-family:sans-serif;max-width:960px;margin:0 auto;padding:16px;background:#f6f5f1}.card{background:#fff;border-radius:10px;padding:14px;margin:12px 0}.note{color:#6b7280;font-size:13px}td{border-bottom:1px solid #eee;padding:6px;vertical-align:top;font-size:14px}</style>${body}`);

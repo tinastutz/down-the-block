@@ -28,18 +28,36 @@ export function mayEmail(env: Env, to: string): boolean {
 
 /** Sends through Resend. Does nothing unless emails are on (or in test mode for a test address) and a mailing address is set. */
 export async function sendEmail(env: Env, msg: OutgoingEmail): Promise<{ sent: boolean; reason?: string }> {
-  if (!emailsEnabled(env)) return { sent: false, reason: "emails are switched off" };
-  if (!mayEmail(env, msg.to)) return { sent: false, reason: "test mode: not a test address" };
+  const r = await trySend(env, msg);
+  if (!r.sent) console.log(`email to ${msg.to} not sent: ${r.reason}`);
+  try {
+    await env.DB.prepare("INSERT INTO email_log (sent_at, to_addr, subject, ok, reason) VALUES (?, ?, ?, ?, ?)")
+      .bind(new Date().toISOString(), msg.to, msg.subject.slice(0, 200), r.sent ? 1 : 0, (r.reason ?? "").slice(0, 500)).run();
+  } catch (e) {
+    console.log(`email_log write failed: ${e}`);
+  }
+  return r;
+}
+
+async function trySend(env: Env, msg: OutgoingEmail): Promise<{ sent: boolean; reason?: string }> {
+  if (!env.RESEND_API_KEY) return { sent: false, reason: "RESEND_API_KEY secret is missing" };
+  if (!emailsEnabled(env)) return { sent: false, reason: `emails are switched off (SEND_EMAILS=${env.SEND_EMAILS ?? "unset"}${env.SEND_EMAILS === "true" ? ", MAILING_ADDRESS missing" : ""})` };
+  if (!mayEmail(env, msg.to)) return { sent: false, reason: `test mode: ${msg.to} is not in TEST_EMAILS (${testRecipients(env).size} address(es) set)` };
   const headers: Record<string, string> = {};
   if (msg.unsubscribeUrl) {
     headers["List-Unsubscribe"] = `<${msg.unsubscribeUrl}>`;
     headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click";
   }
-  const res = await fetch("https://api.resend.com/emails", {
+  let res: Response;
+  try {
+    res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
     body: JSON.stringify({ from: env.FROM_EMAIL, to: [msg.to], subject: msg.subject, html: msg.html, text: msg.text, headers }),
-  });
+    });
+  } catch (e) {
+    return { sent: false, reason: `resend request failed: ${e}` };
+  }
   if (!res.ok) return { sent: false, reason: `resend ${res.status}: ${await res.text()}` };
   return { sent: true };
 }
