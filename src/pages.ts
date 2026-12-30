@@ -61,7 +61,7 @@ ${it.file_number ? `<p><b>File number:</b> ${h(it.file_number)}</p>` : ""}
 <p><b>As listed on the agenda${it.agenda_number ? ` (item ${h(it.agenda_number)})` : ""}:</b><br>${h(it.raw_title)}</p>
 <p>${it.agenda_url ? `<a href="${h(it.agenda_url)}" rel="nofollow">Official agenda</a>` : ""}${it.meeting_url ? ` · <a href="${h(it.meeting_url)}" rel="nofollow">Meeting page</a>` : ""}
 ${docs.filter((d) => d.url !== it.agenda_url).slice(0, 6).map((d) => ` · <a href="${h(d.url)}" rel="nofollow">${h(d.name)}</a>`).join("")}</p>
-<p class="note">You can usually speak at the hearing or send written comments to the ${h(it.body)} before it meets. The official agenda says how.</p></div>
+${it.body.startsWith("State environmental notice") ? `<p class="note">This is a notice filed with the state under CEQA, California's environmental review law. Some projects are approved without a public hearing, so this may be the only public notice.</p>` : `<p class="note">You can usually speak at the hearing or send written comments to the ${h(it.body)} before it meets. The official agenda says how.</p>`}</div>
 <div class="card"><h2>Get an email when something like this comes up near you</h2>${subscribeForm()}</div>`;
   return layout(env, { title: `${title} | ${jname} | ${env.SITE_NAME}`, description: it.summary ?? undefined, body, canonical: `${env.SITE_URL}/item/${it.slug}` });
 }

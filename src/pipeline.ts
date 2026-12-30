@@ -1,5 +1,6 @@
 import { geocode } from "./geocode";
 import { emailLayout, emailsEnabled, sendEmail } from "./email";
+import { collectCeqanet } from "./sources/ceqanet";
 import { collectors, JURISDICTION_NAMES, SOURCES } from "./sources/registry";
 import { analyzeAgendaPdf, analyzeItem, worthAnalyzing, type ItemAnalysis } from "./summarize";
 import type { CollectedMeeting, Env, SourceConfig } from "./types";
@@ -80,6 +81,41 @@ export async function collectAll(env: Env, log: RunLog, only?: string) {
       log.add(`${src.id}: ERROR ${(e as Error).message}`);
     }
   }
+  if (!only || only === "ceqanet") {
+    try {
+      await storeCeqa(env, await collectCeqanet(env, log.add));
+    } catch (e) {
+      log.add(`ceqanet: ERROR ${(e as Error).message}`);
+    }
+  }
+}
+
+/** Each Contra Costa CEQA notice becomes one item under a pseudo-meeting dated the day it was posted. */
+async function storeCeqa(env: Env, notices: Awaited<ReturnType<typeof collectCeqanet>>) {
+  const now = nowIso();
+  for (const n of notices) {
+    const meetingId = `ceqanet:${n.sch}`;
+    const jurisdiction = jurisdictionFromCity(n.city);
+    const date = n.posted ?? now.slice(0, 10);
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO meetings (id, source, jurisdiction, body, starts_at, location, agenda_url, meeting_url, first_seen, last_seen)
+       VALUES (?, 'ceqanet', ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+    ).bind(meetingId, jurisdiction, `State environmental notice${n.docType ? ` (${n.docType})` : ""}${n.agency ? `, ${n.agency}` : ""}`, `${date}T00:00:00`, n.url, now, now).run();
+    const id = `ceqanet:${n.url.replace(/^.*ceqanet\.lci\.ca\.gov\//, "")}`;
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO items (id, meeting_id, slug, file_number, raw_title, raw_text, documents, status, first_seen)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?)`,
+    ).bind(id, meetingId, itemSlug(jurisdiction, date, n.title, id), `SCH ${n.sch}`, n.title, n.text, JSON.stringify([{ name: "CEQAnet notice", url: n.url }]), now).run();
+  }
+}
+
+export function jurisdictionFromCity(city?: string): string {
+  if (!city) return "contra-costa-county";
+  const c = city.toLowerCase();
+  for (const [slug, name] of Object.entries(JURISDICTION_NAMES)) {
+    if (slug !== "contra-costa-county" && c.includes(name.toLowerCase())) return slug;
+  }
+  return "contra-costa-county";
 }
 
 async function saveAnalysis(env: Env, itemId: string, a: ItemAnalysis, city: string | undefined) {
@@ -144,14 +180,15 @@ export async function analyzePending(env: Env, log: RunLog, limit = MAX_ANALYSES
   }
 }
 
-interface AlertRow { id: string; slug: string; headline: string; summary: string; lat: number; lon: number; starts_at: string; body: string; jurisdiction: string; }
+interface AlertRow { source: string; id: string; slug: string; headline: string; summary: string; lat: number; lon: number; starts_at: string; body: string; jurisdiction: string; }
 
 export async function sendAlerts(env: Env, log: RunLog) {
   const items = await env.DB.prepare(
-    `SELECT i.id, i.slug, i.headline, i.summary, i.lat, i.lon, m.starts_at, m.body, m.jurisdiction
+    `SELECT m.source, i.id, i.slug, i.headline, i.summary, i.lat, i.lon, m.starts_at, m.body, m.jurisdiction
        FROM items i JOIN meetings m ON m.id = i.meeting_id
-      WHERE i.is_land_use = 1 AND i.lat IS NOT NULL AND i.alerted_at IS NULL AND m.starts_at >= ?`,
-  ).bind(new Date().toISOString().slice(0, 10)).all<AlertRow>();
+      WHERE i.is_land_use = 1 AND i.lat IS NOT NULL AND i.alerted_at IS NULL
+        AND (m.starts_at >= ? OR (m.source = 'ceqanet' AND i.first_seen >= ?))`,
+  ).bind(new Date().toISOString().slice(0, 10), new Date(Date.now() - 14 * 86400000).toISOString()).all<AlertRow>();
   if (items.results.length === 0) return;
   if (!emailsEnabled(env)) { log.add(`alerts: ${items.results.length} items ready, emails switched off`); return; }
   const subs = await env.DB.prepare(
@@ -167,13 +204,15 @@ export async function sendAlerts(env: Env, log: RunLog) {
       const itemUrl = `${env.SITE_URL}/item/${it.slug}`;
       const unsub = `${env.SITE_URL}/unsubscribe?t=${s.token}`;
       const dist = miles < 0.1 ? "right by" : `${miles.toFixed(1)} miles from`;
-      const when = formatMeetingTime(it.starts_at);
-      const html = emailLayout(env, `<p style="margin-top:0">A hearing is coming up ${dist} ${escapeHtml(s.address)}.</p>
+      const isNotice = it.source === "ceqanet";
+      const when = isNotice ? `Filed ${formatMeetingTime(it.starts_at)}` : formatMeetingTime(it.starts_at);
+      const lead = isNotice ? `A new environmental notice was filed for a project ${dist}` : `A hearing is coming up ${dist}`;
+      const html = emailLayout(env, `<p style="margin-top:0">${lead} ${escapeHtml(s.address)}.</p>
 <h2 style="font-size:18px;margin:12px 0">${escapeHtml(it.headline)}</h2>
 <p>${escapeHtml(it.summary)}</p>
 <p><b>${escapeHtml(it.body)}</b><br>${escapeHtml(when)}</p>
 <p><a href="${escapeHtml(itemUrl)}">See the details and the official agenda</a></p>`, unsub);
-      const text = `A hearing is coming up ${dist} ${s.address}.\n\n${it.headline}\n\n${it.summary}\n\n${it.body}, ${when}\n\nDetails: ${itemUrl}\n\nUnsubscribe: ${unsub}\n${env.MAILING_ADDRESS}`;
+      const text = `${lead} ${s.address}.\n\n${it.headline}\n\n${it.summary}\n\n${it.body}, ${when}\n\nDetails: ${itemUrl}\n\nUnsubscribe: ${unsub}\n${env.MAILING_ADDRESS}`;
       const r = await sendEmail(env, { to: s.email, subject: `Near you: ${it.headline}`, html, text, unsubscribeUrl: unsub });
       if (r.sent) {
         await env.DB.prepare("INSERT INTO alerts_sent (subscriber_id, item_id, sent_at) VALUES (?, ?, ?)").bind(s.id, it.id, nowIso()).run();

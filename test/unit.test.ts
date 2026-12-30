@@ -70,3 +70,16 @@ describe("util", () => {
     expect(slugify("Hearing: 12 homes at 1950 Parkside Dr.")).toBe("hearing-12-homes-at-1950-parkside-dr");
   });
 });
+
+import { field, htmlToText, isContraCosta } from "../src/sources/ceqanet";
+describe("ceqanet parsing", () => {
+  const html = `<dl><dt>Document Title</dt><dd>Willow Pass Campus Acquisition</dd><dt>Posted</dt><dd>6/25/2026</dd></dl>
+  <h3>Location</h3><dl><dt>Cities</dt><dd>Concord</dd><dt>Counties</dt><dd>Contra Costa</dd></dl>`;
+  it("reads fields", () => {
+    const t = htmlToText(html);
+    expect(field(t, "Document Title")).toBe("Willow Pass Campus Acquisition");
+    expect(field(t, "Cities")).toBe("Concord");
+    expect(isContraCosta(t)).toBe(true);
+    expect(isContraCosta(htmlToText(html.replace("Contra Costa", "Alameda")))).toBe(false);
+  });
+});

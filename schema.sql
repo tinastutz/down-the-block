@@ -83,3 +83,9 @@ CREATE TABLE IF NOT EXISTS runs (
   finished_at TEXT,
   log TEXT
 );
+
+CREATE TABLE IF NOT EXISTS ceqa_seen (
+  url TEXT PRIMARY KEY,
+  seen_at TEXT NOT NULL,
+  contra_costa INTEGER NOT NULL DEFAULT 0
+);
