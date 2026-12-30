@@ -46,13 +46,13 @@ export const rss: Collector = {
     const entries = parseRss(await res.text());
     const fromDay = from.toISOString().slice(0, 10), toDay = to.toISOString().slice(0, 10);
     const out: CollectedMeeting[] = [];
-    let bodyMatched = 0, dated = 0;
+    let bodyMatched = 0, dated = 0, latest = "";
     for (const e of entries) {
       if (!bodyMatches(`${e.title} ${e.description ?? ""}`, src.bodies)) continue;
       if (/minutes|cancel/i.test(e.title)) continue;
       bodyMatched++;
       const date = findDate(e.title, e.link, e.description);
-      if (date) dated++;
+      if (date) { dated++; if (date > latest) latest = date; }
       if (!date || date < fromDay || date >= toDay) continue;
       const body = src.bodies.find((b) => new RegExp(b, "i").test(`${e.title} ${e.description ?? ""}`)) ?? src.bodies[0];
       out.push({
@@ -66,7 +66,9 @@ export const rss: Collector = {
       });
     }
     // Surfaces in the run log, so an empty result can be told apart from a feed we can't read.
-    (out as CollectedMeeting[] & { note?: string }).note = `feed has ${entries.length} entries, ${bodyMatched} for these boards, ${dated} with a date`;
+    const sample = entries.slice(0, 3).map((e) => e.title.slice(0, 60)).join(" | ");
+    (out as CollectedMeeting[] & { note?: string }).note =
+      `feed has ${entries.length} entries, ${bodyMatched} for these boards, ${dated} with a date, latest ${latest || "none"}; first titles: ${sample}`;
     return out;
   },
 };

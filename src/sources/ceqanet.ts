@@ -62,6 +62,8 @@ export async function collectCeqanet(env: Env, log: (s: string) => void): Promis
     const xml = await res.text();
     for (const mm of xml.matchAll(/<loc>([^<]+)<\/loc>/g)) urls.push(mm[1].trim());
   }
+  // Newest notices first (higher SCH numbers are later in the month), so fresh filings aren't stuck behind the backlog.
+  urls.sort((a, b) => (b.match(/\d{10}/)?.[0] ?? "").localeCompare(a.match(/\d{10}/)?.[0] ?? ""));
   const notices: CeqaNotice[] = [];
   let fetched = 0;
   for (const url of urls) {
