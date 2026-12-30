@@ -97,7 +97,7 @@ async function subscribe(req: Request, env: Env): Promise<Response> {
     to: email,
     subject: `Confirm your ${env.SITE_NAME} alerts`,
     html: emailLayout(env, `<p style="margin-top:0">Confirm that you want an email when a land-use hearing is coming up within ${radius} mile of ${h(g.matched)}.</p><p><a href="${h(confirmUrl)}" style="display:inline-block;background:#1f2328;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Confirm my alerts</a></p><p>If you didn't sign up, ignore this email.</p>`),
-    text: `Confirm your alerts for ${g.matched}: ${confirmUrl}\n\nIf you didn't sign up, ignore this email.\n${env.MAILING_ADDRESS}`,
+    text: `Confirm your alerts for ${g.matched}: ${confirmUrl}\n\nIf you didn't sign up, ignore this email.\n${env.MAILING_ADDRESS ?? ""}`,
   });
   const note = r.sent ? "" : ` <span class="note">(Preview mode: no email was sent. <a href="/confirm?t=${token}">Confirm here instead</a>.)</span>`;
   return html(message(env, "Check your email", `We sent a link to ${h(email)} to confirm alerts for ${h(g.matched)}.${note}`));
@@ -145,7 +145,7 @@ async function adminPage(env: Env): Promise<Response> {
 <div class="card"><b>Confirmed subscribers:</b> ${subs.confirmed ?? 0} of ${subs.total} signups (goal 300)<br><b>Pro waitlist:</b> ${wl.n} (goal 25)<br><b>Coming-soon signups:</b> ${early.n}<br>
 <b>Accuracy:</b> ${accuracy} (goal 95%)<br><b>Land-use items:</b> ${lu.n}, ${lu.located ?? 0} placed on the map<br>
 <b>Items by status:</b> ${items.results.map((r) => `${h(r.status)} ${r.n}`).join(", ")}<br>
-<b>Emails:</b> ${emailsEnabled(env) ? "on" : "off"} · <b>Site:</b> ${env.SITE_LIVE === "true" ? "public" : "preview only"} · <b>Summary model:</b> ${h(env.SUMMARY_MODEL)}</div>
+<b>Emails:</b> ${!emailsEnabled(env) ? `off${env.SEND_EMAILS !== "false" && !env.MAILING_ADDRESS ? " (mailing address missing)" : ""}` : env.SEND_EMAILS === "test" ? "test addresses only" : "on"} · <b>Site:</b> ${env.SITE_LIVE === "true" ? "public" : "preview only"} · <b>Summary model:</b> ${h(env.SUMMARY_MODEL)}</div>
 <div class="card"><form method="post" action="/admin/run"><button>Read agendas now</button></form>
 <p class="note">Last run: ${run ? `${h(run.kind)} ${h(run.started_at)}` : "never"}</p><pre style="white-space:pre-wrap;font-size:12px">${h(run?.log ?? "")}</pre></div>
 <div class="card"><h2>Check accuracy</h2><p class="note">Open the official agenda and mark each item. Unchecked items are first.</p><table>

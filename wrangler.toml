@@ -21,15 +21,17 @@ FROM_EMAIL = "Down the Block <alerts@downtheblockalerts.com>"
 SUMMARY_MODEL = "claude-haiku-5-5"
 # Safety switches: the site stays private (preview key required, noindex) and
 # no email goes to anyone until these are set to "true" at launch.
+# SEND_EMAILS = "test" sends only to the addresses in the TEST_EMAILS secret.
 SITE_LIVE = "false"
 SEND_EMAILS = "false"
-MAILING_ADDRESS = ""          # required in every email before SEND_EMAILS=true
 
 [limits]
 cpu_ms = 60000
 
 # Secrets (set in the Cloudflare dashboard, never in this file):
 #   ANTHROPIC_API_KEY, RESEND_API_KEY, ADMIN_KEY, PREVIEW_KEY
+#   MAILING_ADDRESS  postal address printed in every email (required before any email goes out)
+#   TEST_EMAILS      comma-separated addresses that may get email while SEND_EMAILS = "test"
 
 # Lets src/db.ts import schema.sql as text, so tables are created automatically.
 [[rules]]

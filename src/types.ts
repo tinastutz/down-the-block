@@ -6,7 +6,8 @@ export interface Env {
   SUMMARY_MODEL: string;
   SITE_LIVE: string;
   SEND_EMAILS: string;
-  MAILING_ADDRESS: string;
+  MAILING_ADDRESS?: string;
+  TEST_EMAILS?: string;
   ANTHROPIC_API_KEY?: string;
   RESEND_API_KEY?: string;
   ADMIN_KEY?: string;

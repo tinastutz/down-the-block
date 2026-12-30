@@ -95,3 +95,20 @@ describe("rss agendas", () => {
     expect(findDate("Meeting 1/5/2027")).toBe("2027-01-05");
   });
 });
+
+import { mayEmail } from "../src/email";
+describe("email switches", () => {
+  const base = { RESEND_API_KEY: "k", MAILING_ADDRESS: "PO Box 1, Concord, CA" } as any;
+  it("sends to nobody when off or without a mailing address", () => {
+    expect(mayEmail({ ...base, SEND_EMAILS: "false" }, "a@b.co")).toBe(false);
+    expect(mayEmail({ ...base, SEND_EMAILS: "true", MAILING_ADDRESS: "" }, "a@b.co")).toBe(false);
+  });
+  it("sends only to test addresses in test mode", () => {
+    const env = { ...base, SEND_EMAILS: "test", TEST_EMAILS: "me@x.com, you@y.com" };
+    expect(mayEmail(env, "Me@X.com")).toBe(true);
+    expect(mayEmail(env, "other@z.com")).toBe(false);
+  });
+  it("sends to everyone when live", () => {
+    expect(mayEmail({ ...base, SEND_EMAILS: "true" }, "other@z.com")).toBe(true);
+  });
+});

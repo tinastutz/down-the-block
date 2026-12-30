@@ -10,12 +10,23 @@ export interface OutgoingEmail {
 }
 
 export function emailsEnabled(env: Env): boolean {
-  return env.SEND_EMAILS === "true" && !!env.RESEND_API_KEY && !!env.MAILING_ADDRESS?.trim();
+  return (env.SEND_EMAILS === "true" || env.SEND_EMAILS === "test") && !!env.RESEND_API_KEY && !!env.MAILING_ADDRESS?.trim();
 }
 
-/** Sends through Resend. Does nothing unless SEND_EMAILS is "true" and a mailing address is set. */
+export function testRecipients(env: Env): Set<string> {
+  return new Set((env.TEST_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean));
+}
+
+/** Who may get email right now: everyone when live, only TEST_EMAILS in test mode, nobody otherwise. */
+export function mayEmail(env: Env, to: string): boolean {
+  if (!emailsEnabled(env)) return false;
+  return env.SEND_EMAILS === "true" || testRecipients(env).has(to.trim().toLowerCase());
+}
+
+/** Sends through Resend. Does nothing unless emails are on (or in test mode for a test address) and a mailing address is set. */
 export async function sendEmail(env: Env, msg: OutgoingEmail): Promise<{ sent: boolean; reason?: string }> {
   if (!emailsEnabled(env)) return { sent: false, reason: "emails are switched off" };
+  if (!mayEmail(env, msg.to)) return { sent: false, reason: "test mode: not a test address" };
   const headers: Record<string, string> = {};
   if (msg.unsubscribeUrl) {
     headers["List-Unsubscribe"] = `<${msg.unsubscribeUrl}>`;
@@ -36,6 +47,6 @@ export function emailLayout(env: Env, bodyHtml: string, unsubscribeUrl?: string)
 <div style="font-weight:700;font-size:18px;margin-bottom:16px">${escapeHtml(env.SITE_NAME)}</div>
 <div style="background:#fff;border-radius:10px;padding:20px;line-height:1.5">${bodyHtml}</div>
 <p style="font-size:12px;color:#6b7280;margin-top:16px">Summaries are written by AI from public agendas and can contain mistakes. Always check the official agenda.<br>
-${escapeHtml(env.MAILING_ADDRESS)}${unsubscribeUrl ? `<br><a href="${escapeHtml(unsubscribeUrl)}" style="color:#6b7280">Unsubscribe</a>` : ""}</p>
+${escapeHtml(env.MAILING_ADDRESS ?? "")}${unsubscribeUrl ? `<br><a href="${escapeHtml(unsubscribeUrl)}" style="color:#6b7280">Unsubscribe</a>` : ""}</p>
 </div></body></html>`;
 }

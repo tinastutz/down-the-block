@@ -213,7 +213,7 @@ export async function sendAlerts(env: Env, log: RunLog) {
 <p>${escapeHtml(it.summary)}</p>
 <p><b>${escapeHtml(it.body)}</b><br>${escapeHtml(when)}</p>
 <p><a href="${escapeHtml(itemUrl)}">See the details and the official agenda</a></p>`, unsub);
-      const text = `${lead} ${s.address}.\n\n${it.headline}\n\n${it.summary}\n\n${it.body}, ${when}\n\nDetails: ${itemUrl}\n\nUnsubscribe: ${unsub}\n${env.MAILING_ADDRESS}`;
+      const text = `${lead} ${s.address}.\n\n${it.headline}\n\n${it.summary}\n\n${it.body}, ${when}\n\nDetails: ${itemUrl}\n\nUnsubscribe: ${unsub}\n${env.MAILING_ADDRESS ?? ""}`;
       const r = await sendEmail(env, { to: s.email, subject: `Near you: ${it.headline}`, html, text, unsubscribeUrl: unsub });
       if (r.sent) {
         await env.DB.prepare("INSERT INTO alerts_sent (subscriber_id, item_id, sent_at) VALUES (?, ?, ?)").bind(s.id, it.id, nowIso()).run();
@@ -247,7 +247,7 @@ export async function sendWeeklyDigest(env: Env, log: RunLog) {
       to: s.email,
       subject: `This week in Contra Costa land use: ${top.results[0].headline}`,
       html: emailLayout(env, `<p style="margin-top:0">The biggest land-use hearings in Contra Costa this week:</p><ul style="padding-left:18px">${listHtml}</ul>`, unsub),
-      text: `The biggest land-use hearings in Contra Costa this week:\n\n${listText}\n\nUnsubscribe: ${unsub}\n${env.MAILING_ADDRESS}`,
+      text: `The biggest land-use hearings in Contra Costa this week:\n\n${listText}\n\nUnsubscribe: ${unsub}\n${env.MAILING_ADDRESS ?? ""}`,
       unsubscribeUrl: unsub,
     });
     if (r.sent) sent++;

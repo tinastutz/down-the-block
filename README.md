@@ -23,7 +23,7 @@ a postal address in every email.
 
 1. Workers & Pages → Create → Import a repository → pick `down-the-block`. Cloudflare builds and deploys on every push.
 2. Storage & Databases → D1 → `down-the-block` (already created; its ID is in `wrangler.toml`). Tables are created automatically on first run.
-3. Worker → Settings → Variables and Secrets → add secrets: `ANTHROPIC_API_KEY`, `RESEND_API_KEY`, `ADMIN_KEY`, `PREVIEW_KEY` (any long random text for the last two).
+3. Worker → Settings → Variables and Secrets → add secrets: `ANTHROPIC_API_KEY`, `RESEND_API_KEY`, `ADMIN_KEY`, `PREVIEW_KEY` (any long random text for the last two), `MAILING_ADDRESS` (postal address shown in every email) and, for testing, `TEST_EMAILS`.
 4. Worker → Settings → Domains & Routes → add `downtheblockalerts.com`.
 
 ## Local development
