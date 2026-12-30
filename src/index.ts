@@ -32,7 +32,36 @@ function previewGate(req: Request, env: Env, url: URL): Response | null {
     });
   }
   if (env.PREVIEW_KEY && cookie(req, "preview") === env.PREVIEW_KEY) return null;
-  return html(`<!doctype html><meta name="robots" content="noindex"><title>${h(env.SITE_NAME)}</title><p style="font-family:sans-serif;padding:40px">${h(env.SITE_NAME)} is coming soon.</p>`, 200);
+  return comingSoon(env, url.searchParams.get("joined") === "1");
+}
+
+/** The only public page before launch. Hidden from search engines; the signup stores emails and sends nothing. */
+function comingSoon(env: Env, joined: boolean): Response {
+  const form = joined
+    ? `<p style="font-weight:600">Thanks, you're on the list. We'll let you know when it opens.</p>`
+    : `<form method="post" action="/early" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+<input name="email" type="email" required placeholder="Your email" style="flex:1 1 220px;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:16px">
+<input type="text" name="website" style="display:none" tabindex="-1" autocomplete="off">
+<button style="background:#1f2328;color:#fff;border:0;border-radius:8px;padding:10px 16px;font-size:16px">Tell me when it opens</button></form>`;
+  return html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>${h(env.SITE_NAME)}: coming soon</title></head>
+<body style="margin:0;background:#f6f5f1;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2328;line-height:1.55">
+<main style="max-width:600px;margin:0 auto;padding:64px 20px">
+<div style="font-weight:800;font-size:22px">${h(env.SITE_NAME)}</div>
+<h1 style="font-size:30px;line-height:1.2;margin:24px 0 12px">Know what's being built down the block.</h1>
+<p>Free email alerts when a project near your address comes up at a planning hearing in Contra Costa County or one of its cities. We read the public agendas and summarize them in plain English.</p>
+<p><b>Launching in January 2027.</b></p>
+${form}
+</main></body></html>`);
+}
+
+async function earlySignup(req: Request, env: Env): Promise<Response> {
+  const f = await req.formData();
+  const email = String(f.get("email") ?? "").trim().toLowerCase();
+  if (!String(f.get("website") ?? "") && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    await env.DB.prepare("INSERT OR IGNORE INTO early_signups (email, created_at) VALUES (?, ?)").bind(email, nowIso()).run();
+  }
+  return new Response(null, { status: 303, headers: { location: "/?joined=1" } });
 }
 
 function isAdmin(req: Request, env: Env, url: URL): boolean {
@@ -101,6 +130,7 @@ async function adminPage(env: Env): Promise<Response> {
   const q = async <T>(sql: string) => (await env.DB.prepare(sql).first<T>())!;
   const subs = await q<{ total: number; confirmed: number }>("SELECT COUNT(*) AS total, SUM(confirmed_at IS NOT NULL AND unsubscribed_at IS NULL) AS confirmed FROM subscribers");
   const wl = await q<{ n: number }>("SELECT COUNT(*) AS n FROM waitlist");
+  const early = await q<{ n: number }>("SELECT COUNT(*) AS n FROM early_signups");
   const items = await env.DB.prepare("SELECT status, COUNT(*) AS n FROM items GROUP BY status").all<{ status: string; n: number }>();
   const lu = await q<{ n: number; located: number; reviewed: number; ok: number }>("SELECT COUNT(*) AS n, SUM(lat IS NOT NULL) AS located, SUM(review IS NOT NULL) AS reviewed, SUM(review = 'ok') AS ok FROM items WHERE is_land_use = 1");
   const run = await env.DB.prepare("SELECT kind, started_at, finished_at, log FROM runs ORDER BY id DESC LIMIT 1").first<{ kind: string; started_at: string; finished_at: string | null; log: string | null }>();
@@ -111,7 +141,7 @@ async function adminPage(env: Env): Promise<Response> {
   const reviewForm = (id: string) => ["ok", "wrong_address", "wrong_date", "wrong_summary", "not_land_use"]
     .map((v) => `<form method="post" action="/admin/review" style="display:inline"><input type="hidden" name="id" value="${h(id)}"><input type="hidden" name="review" value="${v}"><button style="padding:2px 6px;font-size:12px">${v.replace("_", " ")}</button></form>`).join(" ");
   const body = `<h1>Dashboard</h1>
-<div class="card"><b>Confirmed subscribers:</b> ${subs.confirmed ?? 0} of ${subs.total} signups (goal 300)<br><b>Pro waitlist:</b> ${wl.n} (goal 25)<br>
+<div class="card"><b>Confirmed subscribers:</b> ${subs.confirmed ?? 0} of ${subs.total} signups (goal 300)<br><b>Pro waitlist:</b> ${wl.n} (goal 25)<br><b>Coming-soon signups:</b> ${early.n}<br>
 <b>Accuracy:</b> ${accuracy} (goal 95%)<br><b>Land-use items:</b> ${lu.n}, ${lu.located ?? 0} placed on the map<br>
 <b>Items by status:</b> ${items.results.map((r) => `${h(r.status)} ${r.n}`).join(", ")}<br>
 <b>Emails:</b> ${emailsEnabled(env) ? "on" : "off"} · <b>Site:</b> ${env.SITE_LIVE === "true" ? "public" : "preview only"} · <b>Summary model:</b> ${h(env.SUMMARY_MODEL)}</div>
@@ -158,6 +188,7 @@ export default {
       return new Response("Not found", { status: 404 });
     }
 
+    if (path === "/early" && req.method === "POST" && env.SITE_LIVE !== "true") return earlySignup(req, env);
     const gate = previewGate(req, env, url);
     if (gate) return gate;
 

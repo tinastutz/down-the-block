@@ -89,3 +89,8 @@ CREATE TABLE IF NOT EXISTS ceqa_seen (
   seen_at TEXT NOT NULL,
   contra_costa INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS early_signups (
+  email TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL
+);
