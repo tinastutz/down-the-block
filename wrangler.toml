@@ -11,7 +11,7 @@ crons = ["15 */3 * * *", "0 16 * * MON"]
 [[d1_databases]]
 binding = "DB"
 database_name = "down-the-block"
-# database_id is filled in after `wrangler d1 create down-the-block`
+database_id = "8e62248e-4747-46a1-9341-95a92ce4d137"
 
 [vars]
 SITE_NAME = "Down the Block"

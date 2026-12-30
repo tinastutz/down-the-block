@@ -22,7 +22,7 @@ a postal address in every email.
 ## Setup (done once, in Cloudflare)
 
 1. Workers & Pages → Create → Import a repository → pick `down-the-block`. Cloudflare builds and deploys on every push.
-2. Storage & Databases → D1 → create `down-the-block` and copy its ID into `wrangler.toml` (`database_id`). Tables are created automatically on first run.
+2. Storage & Databases → D1 → `down-the-block` (already created; its ID is in `wrangler.toml`). Tables are created automatically on first run.
 3. Worker → Settings → Variables and Secrets → add secrets: `ANTHROPIC_API_KEY`, `RESEND_API_KEY`, `ADMIN_KEY`, `PREVIEW_KEY` (any long random text for the last two).
 4. Worker → Settings → Domains & Routes → add `downtheblockalerts.com`.
 
