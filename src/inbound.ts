@@ -41,7 +41,7 @@ const CITY_DOMAINS: Record<string, string> = {
   "phillca.gov": "pleasant-hill",
   "sanpabloca.gov": "san-pablo",
 };
-const VENDOR_DOMAINS = ["civicclerk.com", "civicplus.com", "granicus.com", "govdelivery.com", "govaccess.org", "legistar.com", "primegov.com"];
+const VENDOR_DOMAINS = ["civicclerk.com", "escribemeetings.com", "civicplus.com", "granicus.com", "govdelivery.com", "govaccess.org", "legistar.com", "primegov.com"];
 
 export function domainOf(addr: string): string {
   return addr.toLowerCase().split("@").pop()!.trim().replace(/>$/, "");
@@ -64,15 +64,19 @@ export function jurisdictionFor(fromAddr: string, subject: string, text: string)
   return null;
 }
 
-const BODIES = ["Planning Commission", "Design Review Commission", "Design Review Board", "Zoning Administrator", "Board of Adjustment", "City Council", "Board of Supervisors"];
+const BODIES = ["Planning Commission", "Design Review Commission", "Design Review Board", "Architectural Review Board", "Zoning Administrator", "Board of Adjustment", "City Council", "Board of Supervisors"];
+const PLANNING_BODY_COUNT = 6;
+
+/** Cities that asked us not to connect to their systems: read their notice emails only, never open the agenda links in them. */
+export const EMAIL_ONLY = new Set(["san-ramon"]);
 
 export function bodyFor(subject: string, text: string): string | null {
   const hay = `${subject}\n${text.slice(0, 2000)}`;
-  const planning = BODIES.slice(0, 5).find((b) => new RegExp(b, "i").test(hay));
+  const planning = BODIES.slice(0, PLANNING_BODY_COUNT).find((b) => new RegExp(b, "i").test(hay));
   if (planning) return planning;
   // Councils only when the notice itself talks about land use.
   if (/zoning|rezon|general plan|subdivision|housing|development|land use|appeal/i.test(hay)) {
-    return BODIES.slice(5).find((b) => new RegExp(b, "i").test(hay)) ?? null;
+    return BODIES.slice(PLANNING_BODY_COUNT).find((b) => new RegExp(b, "i").test(hay)) ?? null;
   }
   return null;
 }
@@ -134,7 +138,7 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
   const ctx = { jurisdiction: JURISDICTION_NAMES[jurisdiction] ?? jurisdiction, body, meetingDate: date };
   const sources: AgendaSource[] = [];
   if (pdf) sources.push({ kind: "pdf", base64: toBase64(pdf.content) });
-  if (links[0]) sources.push({ kind: "url", url: links[0] });
+  if (links[0] && !EMAIL_ONLY.has(jurisdiction)) sources.push({ kind: "url", url: links[0] });
   sources.push({ kind: "text", text: `Subject: ${subject}\n\n${text}` });
 
   let lastError = "";
