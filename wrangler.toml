@@ -1,0 +1,31 @@
+name = "down-the-block"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Collect agendas every 3 hours; weekly digest Mondays 16:00 UTC (8 AM Pacific).
+[triggers]
+crons = ["15 */3 * * *", "0 16 * * MON"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "down-the-block"
+# database_id is filled in after `wrangler d1 create down-the-block`
+
+[vars]
+SITE_NAME = "Down the Block"
+SITE_URL = "https://downtheblockalerts.com"
+FROM_EMAIL = "Down the Block <alerts@downtheblockalerts.com>"
+# Model for agenda summaries. claude-haiku-5-5 is about 1/40th the cost.
+SUMMARY_MODEL = "claude-opus-5-6"
+# Safety switches: the site stays private (preview key required, noindex) and
+# no email goes to anyone until these are set to "true" at launch.
+SITE_LIVE = "false"
+SEND_EMAILS = "false"
+MAILING_ADDRESS = ""          # required in every email before SEND_EMAILS=true
+
+[limits]
+cpu_ms = 60000
+
+# Secrets (set in the Cloudflare dashboard, never in this file):
+#   ANTHROPIC_API_KEY, RESEND_API_KEY, ADMIN_KEY, PREVIEW_KEY

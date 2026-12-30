@@ -1,0 +1,191 @@
+import { emailLayout, emailsEnabled, sendEmail } from "./email";
+import { geocode } from "./geocode";
+import { aboutPage, homePage, itemPage, message, placePage, placesIndex, privacyPage, proPage, type ItemRow } from "./pages";
+import { runCollection, runDigest } from "./pipeline";
+import { JURISDICTION_NAMES, SOURCES } from "./sources/registry";
+import type { Env } from "./types";
+import { escapeHtml as h, nowIso, randomToken } from "./util";
+
+const ITEM_SELECT = `SELECT i.slug, i.headline, i.summary, i.raw_title, i.project_type, i.units, i.addresses, i.file_number, i.agenda_number, i.documents,
+  m.starts_at, m.body, m.jurisdiction, m.location, m.agenda_url, m.meeting_url FROM items i JOIN meetings m ON m.id = i.meeting_id`;
+
+function html(body: string, status = 200, extra: Record<string, string> = {}): Response {
+  return new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", ...extra } });
+}
+
+function cookie(req: Request, name: string): string | undefined {
+  const m = (req.headers.get("cookie") ?? "").match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return m?.[1];
+}
+
+/** Before launch, every page needs the preview key (once via ?preview=KEY, then a cookie). */
+function previewGate(req: Request, env: Env, url: URL): Response | null {
+  if (env.SITE_LIVE === "true") return null;
+  if (url.pathname === "/robots.txt") return null;
+  const q = url.searchParams.get("preview");
+  if (env.PREVIEW_KEY && q === env.PREVIEW_KEY) {
+    url.searchParams.delete("preview");
+    return new Response(null, {
+      status: 302,
+      headers: { location: url.pathname + url.search, "set-cookie": `preview=${env.PREVIEW_KEY}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000` },
+    });
+  }
+  if (env.PREVIEW_KEY && cookie(req, "preview") === env.PREVIEW_KEY) return null;
+  return html(`<!doctype html><meta name="robots" content="noindex"><title>${h(env.SITE_NAME)}</title><p style="font-family:sans-serif;padding:40px">${h(env.SITE_NAME)} is coming soon.</p>`, 200);
+}
+
+function isAdmin(req: Request, env: Env, url: URL): boolean {
+  if (!env.ADMIN_KEY) return false;
+  return url.searchParams.get("key") === env.ADMIN_KEY || cookie(req, "admin") === env.ADMIN_KEY;
+}
+
+async function subscribe(req: Request, env: Env): Promise<Response> {
+  const f = await req.formData();
+  if (String(f.get("website") ?? "")) return html(message(env, "Thanks", "Check your email to confirm."));
+  const email = String(f.get("email") ?? "").trim().toLowerCase();
+  const address = String(f.get("address") ?? "").trim().slice(0, 200);
+  const radius = Math.min(Math.max(Number(f.get("radius") ?? 0.5) || 0.5, 0.25), 1);
+  const weekly = f.get("weekly") ? 1 : 0;
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || address.length < 5) {
+    return html(message(env, "Please check your details", "We need a valid email and a street address."), 400);
+  }
+  const g = await geocode(address);
+  if (!g) {
+    return html(message(env, "We couldn't find that address", `We couldn't place "${h(address)}" in Contra Costa County. Try adding the city or ZIP code, like "1950 Parkside Dr, Concord, CA 94519". <a href="/">Try again</a>`), 400);
+  }
+  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM subscribers WHERE email = ? AND unsubscribed_at IS NULL").bind(email).first<{ n: number }>();
+  if ((count?.n ?? 0) >= 3) {
+    return html(message(env, "You're already signed up", "The free plan covers up to 3 addresses. Pro will cover more; <a href=\"/pro\">join the waitlist</a>."));
+  }
+  const token = randomToken();
+  await env.DB.prepare(
+    "INSERT INTO subscribers (email, address, lat, lon, radius_miles, weekly, token, created_at, referrer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).bind(email, g.matched, g.lat, g.lon, radius, weekly, token, nowIso(), (req.headers.get("referer") ?? "").slice(0, 200)).run();
+  const confirmUrl = `${env.SITE_URL}/confirm?t=${token}`;
+  const r = await sendEmail(env, {
+    to: email,
+    subject: `Confirm your ${env.SITE_NAME} alerts`,
+    html: emailLayout(env, `<p style="margin-top:0">Confirm that you want an email when a land-use hearing is coming up within ${radius} mile of ${h(g.matched)}.</p><p><a href="${h(confirmUrl)}" style="display:inline-block;background:#1f2328;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Confirm my alerts</a></p><p>If you didn't sign up, ignore this email.</p>`),
+    text: `Confirm your alerts for ${g.matched}: ${confirmUrl}\n\nIf you didn't sign up, ignore this email.\n${env.MAILING_ADDRESS}`,
+  });
+  const note = r.sent ? "" : ` <span class="note">(Preview mode: no email was sent. <a href="/confirm?t=${token}">Confirm here instead</a>.)</span>`;
+  return html(message(env, "Check your email", `We sent a link to ${h(email)} to confirm alerts for ${h(g.matched)}.${note}`));
+}
+
+async function confirm(env: Env, token: string): Promise<Response> {
+  const s = await env.DB.prepare("SELECT id, address FROM subscribers WHERE token = ?").bind(token).first<{ id: number; address: string }>();
+  if (!s) return html(message(env, "Link not found", "That confirmation link isn't valid. Try signing up again."), 404);
+  await env.DB.prepare("UPDATE subscribers SET confirmed_at = COALESCE(confirmed_at, ?), unsubscribed_at = NULL WHERE id = ?").bind(nowIso(), s.id).run();
+  return html(message(env, "You're all set", `We'll email you when a land-use hearing is coming up near ${h(s.address)}. Know a neighbor who'd want this? Send them to ${h(env.SITE_URL)}.`));
+}
+
+async function unsubscribe(env: Env, token: string): Promise<Response> {
+  const s = await env.DB.prepare("SELECT id, address FROM subscribers WHERE token = ?").bind(token).first<{ id: number; address: string }>();
+  if (!s) return html(message(env, "Link not found", "That link isn't valid."), 404);
+  await env.DB.prepare("UPDATE subscribers SET unsubscribed_at = ? WHERE id = ?").bind(nowIso(), s.id).run();
+  return html(message(env, "Unsubscribed", `You won't get any more emails about ${h(s.address)}.`));
+}
+
+async function joinWaitlist(req: Request, env: Env): Promise<Response> {
+  const f = await req.formData();
+  if (String(f.get("website") ?? "")) return html(message(env, "Thanks", "You're on the list."));
+  const email = String(f.get("email") ?? "").trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return html(message(env, "Please check your email", "That email doesn't look right."), 400);
+  await env.DB.prepare("INSERT OR IGNORE INTO waitlist (email, role, note, created_at) VALUES (?, ?, ?, ?)")
+    .bind(email, String(f.get("role") ?? "").slice(0, 60), String(f.get("note") ?? "").slice(0, 500), nowIso()).run();
+  return html(message(env, "You're on the Pro waitlist", "We'll email you before Pro opens. Nobody is charged during the test."));
+}
+
+async function adminPage(env: Env): Promise<Response> {
+  const q = async <T>(sql: string) => (await env.DB.prepare(sql).first<T>())!;
+  const subs = await q<{ total: number; confirmed: number }>("SELECT COUNT(*) AS total, SUM(confirmed_at IS NOT NULL AND unsubscribed_at IS NULL) AS confirmed FROM subscribers");
+  const wl = await q<{ n: number }>("SELECT COUNT(*) AS n FROM waitlist");
+  const items = await env.DB.prepare("SELECT status, COUNT(*) AS n FROM items GROUP BY status").all<{ status: string; n: number }>();
+  const lu = await q<{ n: number; located: number; reviewed: number; ok: number }>("SELECT COUNT(*) AS n, SUM(lat IS NOT NULL) AS located, SUM(review IS NOT NULL) AS reviewed, SUM(review = 'ok') AS ok FROM items WHERE is_land_use = 1");
+  const run = await env.DB.prepare("SELECT kind, started_at, finished_at, log FROM runs ORDER BY id DESC LIMIT 1").first<{ kind: string; started_at: string; finished_at: string | null; log: string | null }>();
+  const recent = await env.DB.prepare(`SELECT i.id, i.headline, i.raw_title, i.addresses, i.geocode_match, i.review, m.starts_at, m.jurisdiction, m.agenda_url
+    FROM items i JOIN meetings m ON m.id = i.meeting_id WHERE i.is_land_use = 1 ORDER BY i.review IS NOT NULL, m.starts_at LIMIT 40`).all<{ id: string; headline: string; raw_title: string; addresses: string; geocode_match: string | null; review: string | null; starts_at: string; jurisdiction: string; agenda_url: string | null }>();
+  const errors = await env.DB.prepare("SELECT id, error FROM items WHERE status = 'error' ORDER BY first_seen DESC LIMIT 10").all<{ id: string; error: string }>();
+  const accuracy = lu.reviewed ? `${Math.round((100 * lu.ok) / lu.reviewed)}% of ${lu.reviewed} checked` : "none checked yet";
+  const reviewForm = (id: string) => ["ok", "wrong_address", "wrong_date", "wrong_summary", "not_land_use"]
+    .map((v) => `<form method="post" action="/admin/review" style="display:inline"><input type="hidden" name="id" value="${h(id)}"><input type="hidden" name="review" value="${v}"><button style="padding:2px 6px;font-size:12px">${v.replace("_", " ")}</button></form>`).join(" ");
+  const body = `<h1>Dashboard</h1>
+<div class="card"><b>Confirmed subscribers:</b> ${subs.confirmed ?? 0} of ${subs.total} signups (goal 300)<br><b>Pro waitlist:</b> ${wl.n} (goal 25)<br>
+<b>Accuracy:</b> ${accuracy} (goal 95%)<br><b>Land-use items:</b> ${lu.n}, ${lu.located ?? 0} placed on the map<br>
+<b>Items by status:</b> ${items.results.map((r) => `${h(r.status)} ${r.n}`).join(", ")}<br>
+<b>Emails:</b> ${emailsEnabled(env) ? "on" : "off"} · <b>Site:</b> ${env.SITE_LIVE === "true" ? "public" : "preview only"} · <b>Summary model:</b> ${h(env.SUMMARY_MODEL)}</div>
+<div class="card"><form method="post" action="/admin/run"><button>Read agendas now</button></form>
+<p class="note">Last run: ${run ? `${h(run.kind)} ${h(run.started_at)}` : "never"}</p><pre style="white-space:pre-wrap;font-size:12px">${h(run?.log ?? "")}</pre></div>
+<div class="card"><h2>Check accuracy</h2><p class="note">Open the official agenda and mark each item. Unchecked items are first.</p><table>
+${recent.results.map((r) => `<tr><td>${h(r.starts_at.slice(0, 10))}<br>${h(JURISDICTION_NAMES[r.jurisdiction] ?? r.jurisdiction)}</td><td><b>${h(r.headline)}</b><br><span class="note">${h(r.raw_title.slice(0, 200))}</span><br>Address: ${h(JSON.parse(r.addresses || "[]").join("; ") || "none")} → ${h(r.geocode_match ?? "not placed")}
+${r.agenda_url ? `<br><a href="${h(r.agenda_url)}">agenda</a>` : ""}</td><td>${r.review ? h(r.review) : reviewForm(r.id)}</td></tr>`).join("")}</table></div>
+<div class="card"><h2>Sources</h2><ul>${SOURCES.map((s) => `<li>${h(s.jurisdictionName)}: ${h(s.kind)} ${s.enabled ? "" : "(off)"} ${s.note ? `<span class="note">${h(s.note)}</span>` : ""}</li>`).join("")}</ul>
+${errors.results.length ? `<h2>Recent errors</h2><ul>${errors.results.map((e) => `<li><code>${h(e.id)}</code> ${h(e.error)}</li>`).join("")}</ul>` : ""}</div>`;
+  return html(`<!doctype html><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard</title><style>body{font-family:sans-serif;max-width:960px;margin:0 auto;padding:16px;background:#f6f5f1}.card{background:#fff;border-radius:10px;padding:14px;margin:12px 0}.note{color:#6b7280;font-size:13px}td{border-bottom:1px solid #eee;padding:6px;vertical-align:top;font-size:14px}</style>${body}`);
+}
+
+async function sitemap(env: Env): Promise<Response> {
+  const rows = await env.DB.prepare("SELECT slug FROM items WHERE is_land_use = 1 ORDER BY first_seen DESC LIMIT 5000").all<{ slug: string }>();
+  const urls = [env.SITE_URL, `${env.SITE_URL}/places`, `${env.SITE_URL}/pro`, ...Object.keys(JURISDICTION_NAMES).map((j) => `${env.SITE_URL}/places/${j}`), ...rows.results.map((r) => `${env.SITE_URL}/item/${r.slug}`)];
+  return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${h(u)}</loc></url>`).join("")}</urlset>`, { headers: { "content-type": "application/xml" } });
+}
+
+export default {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(req.url);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+
+    if (path === "/robots.txt") {
+      return new Response(env.SITE_LIVE === "true" ? `User-agent: *\nDisallow: /admin\nSitemap: ${env.SITE_URL}/sitemap.xml\n` : "User-agent: *\nDisallow: /\n", { headers: { "content-type": "text/plain" } });
+    }
+    if (path.startsWith("/admin")) {
+      if (!isAdmin(req, env, url)) return new Response("Not found", { status: 404 });
+      const setCookie = url.searchParams.get("key") ? { "set-cookie": `admin=${env.ADMIN_KEY}; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000` } : {};
+      if (path === "/admin" && req.method === "GET") { const r = await adminPage(env); Object.entries(setCookie).forEach(([k, v]) => r.headers.set(k, v)); return r; }
+      if (path === "/admin/run" && req.method === "POST") {
+        ctx.waitUntil(runCollection(env));
+        return new Response(null, { status: 303, headers: { location: "/admin" } });
+      }
+      if (path === "/admin/review" && req.method === "POST") {
+        const f = await req.formData();
+        await env.DB.prepare("UPDATE items SET review = ? WHERE id = ?").bind(String(f.get("review")), String(f.get("id"))).run();
+        return new Response(null, { status: 303, headers: { location: "/admin" } });
+      }
+      return new Response("Not found", { status: 404 });
+    }
+
+    const gate = previewGate(req, env, url);
+    if (gate) return gate;
+
+    if (path === "/" ) {
+      const today = new Date().toISOString().slice(0, 10);
+      const rows = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.starts_at >= ? ORDER BY i.significance DESC, m.starts_at LIMIT 12`).bind(today).all<ItemRow>();
+      return html(homePage(env, rows.results));
+    }
+    if (path.startsWith("/item/")) {
+      const slug = decodeURIComponent(path.slice(6));
+      const it = await env.DB.prepare(`${ITEM_SELECT} WHERE i.slug = ? AND i.is_land_use = 1`).bind(slug).first<ItemRow>();
+      return it ? html(itemPage(env, it)) : html(message(env, "Not found", "We couldn't find that item."), 404);
+    }
+    if (path === "/places") return html(placesIndex(env, new Set(SOURCES.filter((s) => s.enabled).map((s) => s.jurisdiction))));
+    if (path.startsWith("/places/")) {
+      const slug = path.slice(8);
+      if (!JURISDICTION_NAMES[slug]) return html(message(env, "Not found", "We don't cover that place."), 404);
+      const rows = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.jurisdiction = ? ORDER BY m.starts_at DESC LIMIT 60`).bind(slug).all<ItemRow>();
+      return html(placePage(env, slug, rows.results));
+    }
+    if (path === "/subscribe" && req.method === "POST") return subscribe(req, env);
+    if (path === "/confirm") return confirm(env, url.searchParams.get("t") ?? "");
+    if (path === "/unsubscribe") return unsubscribe(env, url.searchParams.get("t") ?? "");
+    if (path === "/pro") return req.method === "POST" ? joinWaitlist(req, env) : html(proPage(env));
+    if (path === "/about") return html(aboutPage(env));
+    if (path === "/privacy") return html(privacyPage(env));
+    if (path === "/sitemap.xml") return sitemap(env);
+    return html(message(env, "Not found", "That page doesn't exist."), 404);
+  },
+
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    if (event.cron === "0 16 * * MON") ctx.waitUntil(runDigest(env).then(() => undefined));
+    else ctx.waitUntil(runCollection(env).then(() => undefined));
+  },
+};

@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import { countyOk, inCounty, normalizeAddress } from "../src/geocode";
+import { bodyMatches, to24h } from "../src/sources/legistar";
+import { urlFor } from "../src/sources/pdfPattern";
+import { worthAnalyzing } from "../src/summarize";
+import { formatMeetingTime, milesBetween, slugify } from "../src/util";
+
+describe("legistar helpers", () => {
+  it("converts times", () => {
+    expect(to24h("6:30 PM")).toBe("18:30:00");
+    expect(to24h("12:00 PM")).toBe("12:00:00");
+    expect(to24h("12:15 AM")).toBe("00:15:00");
+    expect(to24h("9:00 a.m.")).toBe("09:00:00");
+    expect(to24h(null)).toBe("00:00:00");
+  });
+  it("matches bodies", () => {
+    expect(bodyMatches("Contra Costa County Zoning Administrator", ["Zoning Administrator"])).toBe(true);
+    expect(bodyMatches("Library Commission", ["Planning Commission"])).toBe(false);
+  });
+});
+
+describe("pdf url patterns", () => {
+  it("builds Antioch and Pittsburg urls", () => {
+    expect(urlFor("https://x/PC/{MM}{DD}{YY}.pdf", 2025, 8, 20)).toBe("https://x/PC/082025.pdf");
+    expect(urlFor("https://x/pc{M}{DD}{YY}.pdf", 2024, 8, 27)).toBe("https://x/pc82724.pdf");
+  });
+});
+
+describe("addresses", () => {
+  it("adds city and state when missing", () => {
+    expect(normalizeAddress("1950 Parkside Dr", "Concord")).toBe("1950 Parkside Dr, Concord, CA");
+    expect(normalizeAddress("123 Main St, Martinez, CA 94553")).toBe("123 Main St, Martinez, CA 94553");
+    expect(normalizeAddress("200 Danville Blvd, Alamo")).toBe("200 Danville Blvd, Alamo, CA");
+  });
+  it("keeps matches inside the county", () => {
+    expect(inCounty(37.9780, -122.0311)).toBe(true); // Concord
+    expect(inCounty(37.7749, -122.4194)).toBe(false); // San Francisco
+    expect(inCounty(37.8044, -122.2712)).toBe(false); // Oakland
+    expect(inCounty(37.9358, -122.3477)).toBe(true); // Richmond
+    expect(inCounty(37.7799, -121.978)).toBe(true); // San Ramon
+    expect(countyOk("06013", 0, 0)).toBe(true);
+    expect(countyOk("06001", 37.9, -122.0)).toBe(false);
+  });
+});
+
+describe("item filter", () => {
+  it("skips procedural items", () => {
+    expect(worthAnalyzing("Planning Commission", "Roll Call")).toBe(false);
+    expect(worthAnalyzing("Planning Commission", "Approval of Minutes")).toBe(false);
+  });
+  it("keeps planning items and land-use items at other bodies", () => {
+    expect(worthAnalyzing("Planning Commission", "Smith residence addition")).toBe(true);
+    expect(worthAnalyzing("Board of Supervisors", "HEARING on appeal of a land use permit for 12 homes, APN 123-456-789")).toBe(true);
+    expect(worthAnalyzing("Board of Supervisors", "ACCEPT the library annual report")).toBe(false);
+  });
+});
+
+describe("util", () => {
+  it("formats times", () => {
+    expect(formatMeetingTime("2027-01-13T18:30:00")).toBe("Wednesday, January 13, 2027, 6:30 PM");
+    expect(formatMeetingTime("2027-01-13T00:00:00")).toBe("Wednesday, January 13, 2027");
+  });
+  it("measures miles", () => {
+    expect(milesBetween(37.978, -122.031, 37.978, -122.031)).toBe(0);
+    const d = milesBetween(37.978, -122.031, 37.9925, -122.031);
+    expect(d).toBeGreaterThan(0.9);
+    expect(d).toBeLessThan(1.1);
+  });
+  it("slugifies", () => {
+    expect(slugify("Hearing: 12 homes at 1950 Parkside Dr.")).toBe("hearing-12-homes-at-1950-parkside-dr");
+  });
+});

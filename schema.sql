@@ -1,0 +1,85 @@
+-- Down the Block database (Cloudflare D1 / SQLite)
+
+CREATE TABLE IF NOT EXISTS meetings (
+  id TEXT PRIMARY KEY,               -- source:externalId
+  source TEXT NOT NULL,              -- e.g. legistar:contra-costa
+  jurisdiction TEXT NOT NULL,        -- slug, e.g. contra-costa-county, san-ramon
+  body TEXT NOT NULL,                -- e.g. Planning Commission
+  starts_at TEXT NOT NULL,           -- ISO local time (America/Los_Angeles), e.g. 2027-01-13T18:30:00
+  location TEXT,
+  agenda_url TEXT,
+  meeting_url TEXT,
+  first_seen TEXT NOT NULL,
+  last_seen TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS items (
+  id TEXT PRIMARY KEY,               -- source:externalItemId
+  meeting_id TEXT NOT NULL REFERENCES meetings(id),
+  slug TEXT NOT NULL UNIQUE,         -- URL slug for the public page
+  agenda_number TEXT,
+  file_number TEXT,                  -- e.g. CDLP24-02019
+  raw_title TEXT NOT NULL,
+  raw_text TEXT,                     -- agenda note / description as posted
+  documents TEXT,                    -- JSON [{name,url}]
+  status TEXT NOT NULL DEFAULT 'new', -- new | summarized | skipped | error
+  is_land_use INTEGER,
+  headline TEXT,
+  summary TEXT,
+  project_type TEXT,
+  units INTEGER,
+  significance INTEGER,              -- 1..5
+  addresses TEXT,                    -- JSON [string]
+  apns TEXT,                         -- JSON [string]
+  lat REAL,
+  lon REAL,
+  geocode_match TEXT,
+  model TEXT,
+  error TEXT,
+  review TEXT,                       -- admin accuracy check: ok | wrong_address | wrong_date | wrong_summary
+  first_seen TEXT NOT NULL,
+  summarized_at TEXT,
+  alerted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS items_meeting ON items(meeting_id);
+CREATE INDEX IF NOT EXISTS items_status ON items(status);
+CREATE INDEX IF NOT EXISTS items_latlon ON items(lat, lon);
+
+CREATE TABLE IF NOT EXISTS subscribers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL,
+  address TEXT NOT NULL,
+  lat REAL NOT NULL,
+  lon REAL NOT NULL,
+  radius_miles REAL NOT NULL DEFAULT 0.5,
+  weekly INTEGER NOT NULL DEFAULT 1,
+  token TEXT NOT NULL UNIQUE,
+  confirmed_at TEXT,
+  unsubscribed_at TEXT,
+  created_at TEXT NOT NULL,
+  referrer TEXT
+);
+CREATE INDEX IF NOT EXISTS subscribers_email ON subscribers(email);
+
+CREATE TABLE IF NOT EXISTS waitlist (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE,
+  role TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alerts_sent (
+  subscriber_id INTEGER NOT NULL,
+  item_id TEXT NOT NULL,
+  sent_at TEXT NOT NULL,
+  PRIMARY KEY (subscriber_id, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  log TEXT
+);

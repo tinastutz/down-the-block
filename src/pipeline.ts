@@ -1,0 +1,234 @@
+import { geocode } from "./geocode";
+import { emailLayout, emailsEnabled, sendEmail } from "./email";
+import { collectors, JURISDICTION_NAMES, SOURCES } from "./sources/registry";
+import { analyzeAgendaPdf, analyzeItem, worthAnalyzing, type ItemAnalysis } from "./summarize";
+import type { CollectedMeeting, Env, SourceConfig } from "./types";
+import { escapeHtml, formatMeetingTime, milesBetween, nowIso, slugify } from "./util";
+
+const LOOKAHEAD_DAYS = 45;
+const LOOKBACK_DAYS = 3;
+const MAX_ANALYSES_PER_RUN = 40;
+
+export interface RunLog {
+  lines: string[];
+  add(s: string): void;
+}
+function newLog(): RunLog {
+  const lines: string[] = [];
+  return { lines, add: (s) => lines.push(`${new Date().toISOString().slice(11, 19)} ${s}`) };
+}
+
+async function startRun(env: Env, kind: string): Promise<number> {
+  const r = await env.DB.prepare("INSERT INTO runs (kind, started_at) VALUES (?, ?) RETURNING id").bind(kind, nowIso()).first<{ id: number }>();
+  return r!.id;
+}
+async function finishRun(env: Env, id: number, log: RunLog) {
+  await env.DB.prepare("UPDATE runs SET finished_at = ?, log = ? WHERE id = ?").bind(nowIso(), log.lines.join("\n"), id).run();
+}
+
+function itemSlug(jurisdiction: string, date: string, title: string, id: string): string {
+  const short = id.split(":").pop()!.replace(/[^a-z0-9]/gi, "").slice(-6);
+  return `${jurisdiction}/${date}-${slugify(title, 60)}-${short}`;
+}
+
+/** Store meetings and items; returns the number of new items. */
+async function store(env: Env, src: SourceConfig, meetings: CollectedMeeting[]): Promise<number> {
+  let added = 0;
+  const now = nowIso();
+  for (const m of meetings) {
+    const meetingId = `${src.id}:${m.externalId}`;
+    await env.DB.prepare(
+      `INSERT INTO meetings (id, source, jurisdiction, body, starts_at, location, agenda_url, meeting_url, first_seen, last_seen)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+       ON CONFLICT(id) DO UPDATE SET body = ?4, starts_at = ?5, location = ?6, agenda_url = ?7, meeting_url = ?8, last_seen = ?9`,
+    ).bind(meetingId, src.id, src.jurisdiction, m.body, m.startsAt, m.location ?? null, m.agendaUrl ?? null, m.meetingUrl ?? null, now).run();
+
+    if (m.agendaPdfOnly) {
+      // Marker row: the model splits the PDF into items later.
+      const id = `${meetingId}:agenda`;
+      const res = await env.DB.prepare(
+        `INSERT OR IGNORE INTO items (id, meeting_id, slug, raw_title, documents, status, first_seen)
+         VALUES (?, ?, ?, ?, ?, 'pdf_agenda', ?)`,
+      ).bind(id, meetingId, `${src.jurisdiction}/${m.startsAt.slice(0, 10)}-agenda-${slugify(m.externalId, 12)}`, `${m.body} agenda`, JSON.stringify(m.agendaUrl ? [{ name: "Agenda", url: m.agendaUrl }] : []), now).run();
+      added += res.meta.changes ?? 0;
+      continue;
+    }
+    for (const it of m.items) {
+      const id = `${src.id}:${it.externalId}`;
+      const skip = !worthAnalyzing(m.body, it.title, it.text);
+      const res = await env.DB.prepare(
+        `INSERT INTO items (id, meeting_id, slug, agenda_number, file_number, raw_title, raw_text, documents, status, first_seen)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(id) DO UPDATE SET agenda_number = ?4, raw_title = ?6, raw_text = ?7, documents = ?8`,
+      ).bind(id, meetingId, itemSlug(src.jurisdiction, m.startsAt.slice(0, 10), it.title, id), it.agendaNumber ?? null, it.fileNumber ?? null, it.title, it.text ?? null, JSON.stringify(it.documents), skip ? "skipped" : "new", now).run();
+      if ((res.meta.changes ?? 0) > 0 && res.meta.last_row_id) added += 1;
+    }
+  }
+  return added;
+}
+
+export async function collectAll(env: Env, log: RunLog, only?: string) {
+  const from = new Date(Date.now() - LOOKBACK_DAYS * 86400000);
+  const to = new Date(Date.now() + LOOKAHEAD_DAYS * 86400000);
+  for (const src of SOURCES) {
+    if (!src.enabled || (only && src.id !== only)) continue;
+    try {
+      const meetings = await collectors[src.kind].collect(src, from, to);
+      const n = await store(env, src, meetings);
+      log.add(`${src.id}: ${meetings.length} meetings, ${n} new rows`);
+    } catch (e) {
+      log.add(`${src.id}: ERROR ${(e as Error).message}`);
+    }
+  }
+}
+
+async function saveAnalysis(env: Env, itemId: string, a: ItemAnalysis, city: string | undefined) {
+  let lat: number | null = null, lon: number | null = null, match: string | null = null;
+  if (a.is_land_use) {
+    for (const addr of a.addresses) {
+      const g = await geocode(addr, city);
+      if (g) { lat = g.lat; lon = g.lon; match = g.matched; break; }
+    }
+  }
+  await env.DB.prepare(
+    `UPDATE items SET status = 'summarized', is_land_use = ?, headline = ?, summary = ?, project_type = ?, units = ?, significance = ?,
+       addresses = ?, apns = ?, lat = ?, lon = ?, geocode_match = ?, model = ?, summarized_at = ?, error = NULL WHERE id = ?`,
+  ).bind(a.is_land_use ? 1 : 0, a.headline, a.summary, a.project_type, a.units, a.significance, JSON.stringify(a.addresses), JSON.stringify(a.apns), lat, lon, match, env.SUMMARY_MODEL, nowIso(), itemId).run();
+}
+
+function cityFor(jurisdiction: string): string | undefined {
+  return jurisdiction === "contra-costa-county" ? undefined : JURISDICTION_NAMES[jurisdiction];
+}
+
+export async function analyzePending(env: Env, log: RunLog, limit = MAX_ANALYSES_PER_RUN) {
+  if (!env.ANTHROPIC_API_KEY) { log.add("analyze: no ANTHROPIC_API_KEY yet, skipping"); return; }
+  const rows = await env.DB.prepare(
+    `SELECT i.id, i.raw_title, i.raw_text, i.documents, i.status, i.meeting_id, m.body, m.starts_at, m.jurisdiction, m.agenda_url
+       FROM items i JOIN meetings m ON m.id = i.meeting_id
+      WHERE i.status IN ('new', 'pdf_agenda') ORDER BY m.starts_at LIMIT ?`,
+  ).bind(limit).all<{ id: string; raw_title: string; raw_text: string | null; documents: string; status: string; meeting_id: string; body: string; starts_at: string; jurisdiction: string; agenda_url: string | null }>();
+
+  for (const r of rows.results) {
+    const jname = JURISDICTION_NAMES[r.jurisdiction] ?? r.jurisdiction;
+    try {
+      if (r.status === "pdf_agenda") {
+        if (!r.agenda_url) { await env.DB.prepare("UPDATE items SET status = 'skipped' WHERE id = ?").bind(r.id).run(); continue; }
+        const agenda = await analyzeAgendaPdf(env, { jurisdiction: jname, body: r.body, meetingDate: r.starts_at.slice(0, 10), agendaUrl: r.agenda_url });
+        let n = 0;
+        for (const [i, a] of agenda.items.entries()) {
+          const childId = `${r.meeting_id}:pdf:${a.agenda_number || i}`;
+          await env.DB.prepare(
+            `INSERT OR IGNORE INTO items (id, meeting_id, slug, agenda_number, raw_title, documents, status, first_seen)
+             VALUES (?, ?, ?, ?, ?, ?, 'new', ?)`,
+          ).bind(childId, r.meeting_id, itemSlug(r.jurisdiction, r.starts_at.slice(0, 10), a.title, childId), a.agenda_number || null, a.title, JSON.stringify([{ name: "Agenda", url: r.agenda_url }]), nowIso()).run();
+          await saveAnalysis(env, childId, a, cityFor(r.jurisdiction));
+          n++;
+        }
+        await env.DB.prepare("UPDATE items SET status = 'skipped', summarized_at = ? WHERE id = ?").bind(nowIso(), r.id).run();
+        log.add(`${r.id}: read agenda PDF, ${n} land-use items`);
+        continue;
+      }
+      const docs = JSON.parse(r.documents || "[]");
+      const ctx = { jurisdiction: jname, body: r.body, meetingDate: r.starts_at.slice(0, 10), title: r.raw_title, text: r.raw_text ?? undefined, documents: docs };
+      let { analysis } = await analyzeItem(env, ctx, false);
+      // Land use but no address in the agenda text: read the staff report once.
+      if (analysis.is_land_use && analysis.addresses.length === 0 && docs.length > 0) {
+        ({ analysis } = await analyzeItem(env, ctx, true));
+      }
+      await saveAnalysis(env, r.id, analysis, cityFor(r.jurisdiction));
+      log.add(`${r.id}: ${analysis.is_land_use ? `land use, ${analysis.addresses.length} address(es)` : "not land use"}`);
+    } catch (e) {
+      await env.DB.prepare("UPDATE items SET status = 'error', error = ? WHERE id = ?").bind((e as Error).message.slice(0, 500), r.id).run();
+      log.add(`${r.id}: ERROR ${(e as Error).message}`);
+    }
+  }
+}
+
+interface AlertRow { id: string; slug: string; headline: string; summary: string; lat: number; lon: number; starts_at: string; body: string; jurisdiction: string; }
+
+export async function sendAlerts(env: Env, log: RunLog) {
+  const items = await env.DB.prepare(
+    `SELECT i.id, i.slug, i.headline, i.summary, i.lat, i.lon, m.starts_at, m.body, m.jurisdiction
+       FROM items i JOIN meetings m ON m.id = i.meeting_id
+      WHERE i.is_land_use = 1 AND i.lat IS NOT NULL AND i.alerted_at IS NULL AND m.starts_at >= ?`,
+  ).bind(new Date().toISOString().slice(0, 10)).all<AlertRow>();
+  if (items.results.length === 0) return;
+  if (!emailsEnabled(env)) { log.add(`alerts: ${items.results.length} items ready, emails switched off`); return; }
+  const subs = await env.DB.prepare(
+    "SELECT id, email, address, lat, lon, radius_miles, token FROM subscribers WHERE confirmed_at IS NOT NULL AND unsubscribed_at IS NULL",
+  ).all<{ id: number; email: string; address: string; lat: number; lon: number; radius_miles: number; token: string }>();
+  let sent = 0;
+  for (const it of items.results) {
+    for (const s of subs.results) {
+      const miles = milesBetween(s.lat, s.lon, it.lat, it.lon);
+      if (miles > s.radius_miles) continue;
+      const already = await env.DB.prepare("SELECT 1 FROM alerts_sent WHERE subscriber_id = ? AND item_id = ?").bind(s.id, it.id).first();
+      if (already) continue;
+      const itemUrl = `${env.SITE_URL}/item/${it.slug}`;
+      const unsub = `${env.SITE_URL}/unsubscribe?t=${s.token}`;
+      const dist = miles < 0.1 ? "right by" : `${miles.toFixed(1)} miles from`;
+      const when = formatMeetingTime(it.starts_at);
+      const html = emailLayout(env, `<p style="margin-top:0">A hearing is coming up ${dist} ${escapeHtml(s.address)}.</p>
+<h2 style="font-size:18px;margin:12px 0">${escapeHtml(it.headline)}</h2>
+<p>${escapeHtml(it.summary)}</p>
+<p><b>${escapeHtml(it.body)}</b><br>${escapeHtml(when)}</p>
+<p><a href="${escapeHtml(itemUrl)}">See the details and the official agenda</a></p>`, unsub);
+      const text = `A hearing is coming up ${dist} ${s.address}.\n\n${it.headline}\n\n${it.summary}\n\n${it.body}, ${when}\n\nDetails: ${itemUrl}\n\nUnsubscribe: ${unsub}\n${env.MAILING_ADDRESS}`;
+      const r = await sendEmail(env, { to: s.email, subject: `Near you: ${it.headline}`, html, text, unsubscribeUrl: unsub });
+      if (r.sent) {
+        await env.DB.prepare("INSERT INTO alerts_sent (subscriber_id, item_id, sent_at) VALUES (?, ?, ?)").bind(s.id, it.id, nowIso()).run();
+        sent++;
+      } else log.add(`alert to subscriber ${s.id} failed: ${r.reason}`);
+    }
+    await env.DB.prepare("UPDATE items SET alerted_at = ? WHERE id = ?").bind(nowIso(), it.id).run();
+  }
+  log.add(`alerts: ${sent} sent`);
+}
+
+export async function sendWeeklyDigest(env: Env, log: RunLog) {
+  if (!emailsEnabled(env)) { log.add("digest: emails switched off"); return; }
+  const today = new Date().toISOString().slice(0, 10);
+  const nextWeek = new Date(Date.now() + 9 * 86400000).toISOString().slice(0, 10);
+  const top = await env.DB.prepare(
+    `SELECT i.slug, i.headline, i.summary, m.starts_at, m.body, m.jurisdiction FROM items i JOIN meetings m ON m.id = i.meeting_id
+      WHERE i.is_land_use = 1 AND m.starts_at >= ? AND m.starts_at < ? ORDER BY i.significance DESC, m.starts_at LIMIT 8`,
+  ).bind(today, nextWeek).all<{ slug: string; headline: string; summary: string; starts_at: string; body: string; jurisdiction: string }>();
+  if (top.results.length === 0) { log.add("digest: nothing this week"); return; }
+  const subs = await env.DB.prepare(
+    "SELECT email, token FROM subscribers WHERE weekly = 1 AND confirmed_at IS NOT NULL AND unsubscribed_at IS NULL GROUP BY email",
+  ).all<{ email: string; token: string }>();
+  const listHtml = top.results.map((t) => `<li style="margin-bottom:14px"><a href="${escapeHtml(`${env.SITE_URL}/item/${t.slug}`)}"><b>${escapeHtml(t.headline)}</b></a><br>
+<span style="color:#6b7280">${escapeHtml(JURISDICTION_NAMES[t.jurisdiction] ?? t.jurisdiction)} · ${escapeHtml(t.body)} · ${escapeHtml(formatMeetingTime(t.starts_at))}</span><br>${escapeHtml(t.summary)}</li>`).join("");
+  const listText = top.results.map((t) => `- ${t.headline} (${JURISDICTION_NAMES[t.jurisdiction] ?? t.jurisdiction}, ${formatMeetingTime(t.starts_at)})\n  ${env.SITE_URL}/item/${t.slug}`).join("\n");
+  let sent = 0;
+  for (const s of subs.results) {
+    const unsub = `${env.SITE_URL}/unsubscribe?t=${s.token}`;
+    const r = await sendEmail(env, {
+      to: s.email,
+      subject: `This week in Contra Costa land use: ${top.results[0].headline}`,
+      html: emailLayout(env, `<p style="margin-top:0">The biggest land-use hearings in Contra Costa this week:</p><ul style="padding-left:18px">${listHtml}</ul>`, unsub),
+      text: `The biggest land-use hearings in Contra Costa this week:\n\n${listText}\n\nUnsubscribe: ${unsub}\n${env.MAILING_ADDRESS}`,
+      unsubscribeUrl: unsub,
+    });
+    if (r.sent) sent++;
+  }
+  log.add(`digest: ${sent} sent`);
+}
+
+export async function runCollection(env: Env, only?: string): Promise<string[]> {
+  const log = newLog();
+  const id = await startRun(env, "collect");
+  await collectAll(env, log, only);
+  await analyzePending(env, log);
+  await sendAlerts(env, log);
+  await finishRun(env, id, log);
+  return log.lines;
+}
+
+export async function runDigest(env: Env): Promise<string[]> {
+  const log = newLog();
+  const id = await startRun(env, "digest");
+  await sendWeeklyDigest(env, log);
+  await finishRun(env, id, log);
+  return log.lines;
+}
