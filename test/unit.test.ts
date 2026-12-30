@@ -103,6 +103,9 @@ describe("email switches", () => {
     expect(mayEmail({ ...base, SEND_EMAILS: "false" }, "a@b.co")).toBe(false);
     expect(mayEmail({ ...base, SEND_EMAILS: "true", MAILING_ADDRESS: "" }, "a@b.co")).toBe(false);
   });
+  it("test mode works without a mailing address", () => {
+    expect(mayEmail({ RESEND_API_KEY: "k", SEND_EMAILS: "test", TEST_EMAILS: "me@x.com" } as any, "me@x.com")).toBe(true);
+  });
   it("sends only to test addresses in test mode", () => {
     const env = { ...base, SEND_EMAILS: "test", TEST_EMAILS: "me@x.com, you@y.com" };
     expect(mayEmail(env, "Me@X.com")).toBe(true);

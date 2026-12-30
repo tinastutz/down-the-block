@@ -9,8 +9,11 @@ export interface OutgoingEmail {
   unsubscribeUrl?: string;
 }
 
+/** Live mode needs a postal address in every email (US law). Test mode only mails your own test addresses, so it doesn't. */
 export function emailsEnabled(env: Env): boolean {
-  return (env.SEND_EMAILS === "true" || env.SEND_EMAILS === "test") && !!env.RESEND_API_KEY && !!env.MAILING_ADDRESS?.trim();
+  if (!env.RESEND_API_KEY) return false;
+  if (env.SEND_EMAILS === "test") return true;
+  return env.SEND_EMAILS === "true" && !!env.MAILING_ADDRESS?.trim();
 }
 
 export function testRecipients(env: Env): Set<string> {
