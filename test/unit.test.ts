@@ -83,3 +83,15 @@ describe("ceqanet parsing", () => {
     expect(isContraCosta(htmlToText(html.replace("Contra Costa", "Alameda")))).toBe(false);
   });
 });
+
+import { findDate, parseRss } from "../src/sources/rss";
+describe("rss agendas", () => {
+  it("parses feeds and dates", () => {
+    const xml = `<rss><channel><item><title><![CDATA[Planning Commission - January 13, 2027]]></title><link>https://x.gov/AgendaCenter/ViewFile/Agenda/_01132027-123</link></item></channel></rss>`;
+    const e = parseRss(xml);
+    expect(e).toHaveLength(1);
+    expect(findDate(e[0].title)).toBe("2027-01-13");
+    expect(findDate("x", "https://x.gov/AgendaCenter/ViewFile/Agenda/_01132027-123")).toBe("2027-01-13");
+    expect(findDate("Meeting 1/5/2027")).toBe("2027-01-05");
+  });
+});

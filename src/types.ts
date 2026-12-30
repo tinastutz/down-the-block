@@ -44,7 +44,9 @@ export interface SourceConfig {
   id: string; // e.g. legistar:contra-costa
   jurisdiction: string; // slug
   jurisdictionName: string;
-  kind: "legistar" | "civicclerk" | "pdf-pattern";
+  kind: "legistar" | "civicclerk" | "pdf-pattern" | "rss";
+  /** rss only: feed URL */
+  feedUrl?: string;
   /** Legistar / CivicClerk client name */
   client?: string;
   /** Body names (or CivicClerk category names) to keep. Matching is case-insensitive substring. */

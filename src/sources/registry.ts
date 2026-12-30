@@ -2,11 +2,13 @@ import type { Collector, SourceConfig } from "../types";
 import { civicclerk } from "./civicclerk";
 import { legistar } from "./legistar";
 import { pdfPattern } from "./pdfPattern";
+import { rss } from "./rss";
 
 export const collectors: Record<SourceConfig["kind"], Collector> = {
   legistar,
   civicclerk,
   "pdf-pattern": pdfPattern,
+  rss,
 };
 
 // Where each jurisdiction posts agendas (mapped Dec 30, 2026). Cities not listed
@@ -80,6 +82,39 @@ export const SOURCES: SourceConfig[] = [
     pdfWeekdays: [2],
     pdfTime: "19:00",
     enabled: true,
+  },
+  {
+    id: "rss:concord",
+    jurisdiction: "concord",
+    jurisdictionName: "Concord",
+    kind: "rss",
+    feedUrl: "https://www.cityofconcord.org/RSSFeed.aspx?ModID=58&CID=All-agendas.xml",
+    bodies: ["Planning Commission", "Design Review", "Zoning Administrator"],
+    pdfTime: "18:30",
+    enabled: true,
+    note: "CivicPlus AgendaCenter feed; verify on first run",
+  },
+  {
+    id: "rss:danville",
+    jurisdiction: "danville",
+    jurisdictionName: "Danville",
+    kind: "rss",
+    feedUrl: "https://www.danville.ca.gov/RSSFeed.aspx?ModID=58&CID=All-agendas.xml",
+    bodies: ["Planning Commission", "Design Review"],
+    pdfTime: "17:30",
+    enabled: true,
+    note: "CivicPlus AgendaCenter feed; verify on first run",
+  },
+  {
+    id: "rss:richmond",
+    jurisdiction: "richmond",
+    jurisdictionName: "Richmond",
+    kind: "rss",
+    feedUrl: "https://richmond.granicus.com/ViewPublisherRSS.php?view_id=3&mode=agendas",
+    bodies: ["Planning Commission", "Design Review"],
+    pdfTime: "18:30",
+    enabled: true,
+    note: "Granicus feed (view 3); verify on first run",
   },
 ];
 
