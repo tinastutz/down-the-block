@@ -38,7 +38,9 @@ export const SOURCES: SourceConfig[] = [
     kind: "civicclerk",
     client: "sanramonca",
     bodies: ["Planning Commission", "Zoning Administrator", "Design Review", "City Council"],
-    enabled: true,
+    // San Ramon's clerk said on Dec 30, 2026 that the city does not permit API connections from outside systems.
+    // Use only its public agenda-notice emails (agendas@). Do not re-enable.
+    enabled: false,
   },
   {
     id: "civicclerk:elcerritoca",
