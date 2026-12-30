@@ -1,6 +1,7 @@
 import type { Collector, SourceConfig } from "../types";
 import { civicclerk } from "./civicclerk";
 import { legistar } from "./legistar";
+import { onbase } from "./onbase";
 import { pdfPattern } from "./pdfPattern";
 import { rss } from "./rss";
 
@@ -9,6 +10,7 @@ export const collectors: Record<SourceConfig["kind"], Collector> = {
   civicclerk,
   "pdf-pattern": pdfPattern,
   rss,
+  onbase,
 };
 
 // Where each jurisdiction posts agendas (mapped Dec 30, 2026). Cities not listed
@@ -71,7 +73,9 @@ export const SOURCES: SourceConfig[] = [
     pdfBody: "Planning Commission",
     pdfWeekdays: [3],
     pdfTime: "18:30",
-    enabled: true,
+    // Dec 30, 2026: antiochca.gov now puts a bot check in front of every page, so we can't read it.
+    // Use its public notices or an access request instead.
+    enabled: false,
   },
   {
     id: "pdf:pittsburg",
@@ -83,29 +87,31 @@ export const SOURCES: SourceConfig[] = [
     pdfBody: "Planning Commission",
     pdfWeekdays: [2],
     pdfTime: "19:00",
-    enabled: true,
+    // Dec 30, 2026: pittsburgca.gov answers automated readers with Access Denied, and no 2026 agendas
+    // were found at the old address. Use its public notices or an access request instead.
+    enabled: false,
   },
   {
-    id: "rss:concord",
+    id: "onbase:concord",
     jurisdiction: "concord",
     jurisdictionName: "Concord",
-    kind: "rss",
-    feedUrl: "https://www.cityofconcord.org/RSSFeed.aspx?ModID=65&CID=All-0",
-    bodies: ["Planning Commission", "Design Review", "Zoning Administrator"],
-    pdfTime: "18:30",
+    kind: "onbase",
+    bodies: ["Planning Commission", "Design Review Board"],
+    onbaseBase: "https://stream2.ci.concord.ca.us",
+    onbaseTypes: { "107": "Planning Commission", "108": "Design Review Board" },
     enabled: true,
-    note: "CivicPlus Agenda Center feed (module 65); verify on first run",
+    note: "OnBase Agenda Online public meeting search; agenda PDF per meeting",
   },
   {
     id: "rss:danville",
     jurisdiction: "danville",
     jurisdictionName: "Danville",
     kind: "rss",
-    feedUrl: "https://www.danville.ca.gov/RSSFeed.aspx?ModID=65&CID=All-0",
+    feedUrl: "https://danville-ca.granicus.com/ViewPublisherRSS.php?view_id=9&mode=agendas",
     bodies: ["Planning Commission", "Design Review"],
     pdfTime: "17:30",
     enabled: true,
-    note: "CivicPlus Agenda Center feed (module 65); verify on first run",
+    note: "Granicus feed (view 9); agendas are HTML pages",
   },
   {
     id: "rss:richmond",

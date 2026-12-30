@@ -29,8 +29,8 @@ const MONTHS = ["january","february","march","april","may","june","july","august
 export function findDate(...texts: (string | undefined)[]): string | undefined {
   for (const t of texts) {
     if (!t) continue;
-    let m = t.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(\d{4})/i);
-    if (m) return `${m[3]}-${String(MONTHS.indexOf(m[1].toLowerCase()) + 1).padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+    let m = t.match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/i);
+    if (m) return `${m[3]}-${String(MONTHS.findIndex((x) => x.startsWith(m![1].toLowerCase())) + 1).padStart(2, "0")}-${m[2].padStart(2, "0")}`;
     m = t.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
     if (m) return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
     m = t.match(/_(\d{2})(\d{2})(\d{4})-/);

@@ -1,8 +1,8 @@
 import { geocode } from "./geocode";
 import { emailLayout, emailsEnabled, sendEmail } from "./email";
-import { collectCeqanet } from "./sources/ceqanet";
+import { collectCeqanet, htmlToText } from "./sources/ceqanet";
 import { collectors, JURISDICTION_NAMES, SOURCES } from "./sources/registry";
-import { analyzeAgendaPdf, analyzeItem, worthAnalyzing, type AgendaAnalysis, type ItemAnalysis } from "./summarize";
+import { analyzeAgenda, analyzeItem, type AgendaSource, worthAnalyzing, type AgendaAnalysis, type ItemAnalysis } from "./summarize";
 import type { CollectedMeeting, Env, SourceConfig } from "./types";
 import { escapeHtml, formatMeetingTime, milesBetween, nowIso, slugify } from "./util";
 
@@ -162,6 +162,30 @@ function cityFor(jurisdiction: string): string | undefined {
   return jurisdiction === "contra-costa-county" ? undefined : JURISDICTION_NAMES[jurisdiction];
 }
 
+/**
+ * Downloads an agenda once and hands it to the model as a PDF, or as text when the city
+ * publishes agendas as web pages (Granicus). Anything else (a refusal, a bot check) is an error.
+ */
+export async function loadAgenda(url: string): Promise<AgendaSource> {
+  const res = await fetch(url, { headers: { "user-agent": "DownTheBlock/0.1 (+https://downtheblockalerts.com/about)" }, redirect: "follow" });
+  const type = res.headers.get("content-type") ?? "";
+  if (!res.ok) { await res.body?.cancel(); throw new Error(`agenda ${res.status} for ${url}`); }
+  if (/pdf/i.test(type)) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.byteLength > 30_000_000) throw new Error("agenda PDF too large");
+    let bin = "";
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    return { kind: "pdf", base64: btoa(bin) };
+  }
+  if (/html|text/i.test(type)) {
+    const text = htmlToText(await res.text());
+    if (/verify you are (a )?human|access denied|just a moment/i.test(text.slice(0, 2000))) throw new Error(`agenda page refused: ${url}`);
+    return { kind: "text", text };
+  }
+  await res.body?.cancel();
+  throw new Error(`agenda has unexpected type ${type || "none"}`);
+}
+
 export async function analyzePending(env: Env, log: RunLog, limit = MAX_ANALYSES_PER_RUN) {
   if (!env.ANTHROPIC_API_KEY) { log.add("analyze: no ANTHROPIC_API_KEY yet, skipping"); return; }
   const rows = await env.DB.prepare(
@@ -175,7 +199,8 @@ export async function analyzePending(env: Env, log: RunLog, limit = MAX_ANALYSES
     try {
       if (r.status === "pdf_agenda") {
         if (!r.agenda_url) { await env.DB.prepare("UPDATE items SET status = 'skipped' WHERE id = ?").bind(r.id).run(); continue; }
-        const agenda = await analyzeAgendaPdf(env, { jurisdiction: jname, body: r.body, meetingDate: r.starts_at.slice(0, 10), agendaUrl: r.agenda_url });
+        const source = await loadAgenda(r.agenda_url);
+        const agenda = await analyzeAgenda(env, { jurisdiction: jname, body: r.body, meetingDate: r.starts_at.slice(0, 10), source });
         const n = await saveAgendaItems(env, r.meeting_id, r.jurisdiction, r.starts_at, agenda, [{ name: "Agenda", url: r.agenda_url }]);
         await env.DB.prepare("UPDATE items SET status = 'skipped', summarized_at = ? WHERE id = ?").bind(nowIso(), r.id).run();
         log.add(`${r.id}: read agenda PDF, ${n} land-use items`);
@@ -292,7 +317,7 @@ export async function runBackfill(env: Env): Promise<string[]> {
   const from = new Date(`${BACKFILL_FROM}T00:00:00Z`);
   const to = new Date(Date.now() + LOOKAHEAD_DAYS * 86400000);
   for (const src of SOURCES) {
-    if (!src.enabled || (src.kind !== "rss" && src.kind !== "pdf-pattern")) continue;
+    if (!src.enabled || !["rss", "pdf-pattern", "onbase"].includes(src.kind)) continue;
     try {
       const meetings = await collectors[src.kind].collect(src, from, to);
       const n = await store(env, src, meetings);

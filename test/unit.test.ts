@@ -139,3 +139,31 @@ describe("agenda notice emails", () => {
     expect(agendaLinks('<a href="https://x.gov/AgendaCenter/ViewFile/Agenda/_01132027-1">Agenda</a> <a href="https://x.gov/news">news</a>', "")).toEqual(["https://x.gov/AgendaCenter/ViewFile/Agenda/_01132027-1"]);
   });
 });
+
+import { parseOnBase } from "../src/sources/onbase";
+import { findDate as findDate2 } from "../src/sources/rss";
+
+describe("backfill readers", () => {
+  it("reads Concord's OnBase meeting list", () => {
+    const html = `<tr><td>Regular Meeting</td><td>Planning Commission</td><td>12/16/2026 6:30:00 PM</td><td>
+<a href="/OnBaseAgendaOnline/Meetings/ViewMeeting?id=1384&amp;doctype=1">Agenda</a>
+<a href="/OnBaseAgendaOnline/Documents/DownloadFile/Regular_Meeting_1384_Agenda_12_16_2026_6_30_00_PM.pdf?documentType=1&amp;meetingId=1384">PDF</a>
+<a href="/OnBaseAgendaOnline/Documents/DownloadFile/Regular_Meeting_1384_Agenda_Packet_12_16_2026_6_30_00_PM.pdf?documentType=5&amp;meetingId=1384&amp;isAttachment=True">Packet</a></td></tr>
+<tr><td>Regular Meeting</td><td>Planning Commission</td><td>10/21/2026 6:30:00 PM</td><td>
+<a href="/OnBaseAgendaOnline/Documents/DownloadFile/Regular_Meeting_1382_Agenda_10_21_2026_6_30_00_PM.pdf?documentType=1&amp;meetingId=1382">PDF</a></td></tr>
+<tr><td>Regular Meeting - Cancelled</td><td>Planning Commission</td><td>11/4/2026 6:30:00 PM</td><td></td></tr>`;
+    const rows = parseOnBase(html, "https://stream2.ci.concord.ca.us");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toEqual({
+      meetingId: "1384", date: "2026-12-16", time: "18:30",
+      url: "https://stream2.ci.concord.ca.us/OnBaseAgendaOnline/Documents/DownloadFile/Regular_Meeting_1384_Agenda_12_16_2026_6_30_00_PM.pdf?documentType=1&meetingId=1384",
+    });
+    expect(rows[1].date).toBe("2026-10-21");
+  });
+
+  it("reads short month names in Granicus titles", () => {
+    expect(findDate2("Planning Commission - Regular Meeting - Nov 24, 2026")).toBe("2026-11-24");
+    expect(findDate2("Design Review Board - Regular Meeting - Sept 3, 2026")).toBe("2026-09-03");
+    expect(findDate2("Planning Commission on December 2, 2026")).toBe("2026-12-02");
+  });
+});

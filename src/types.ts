@@ -47,9 +47,12 @@ export interface SourceConfig {
   id: string; // e.g. legistar:contra-costa
   jurisdiction: string; // slug
   jurisdictionName: string;
-  kind: "legistar" | "civicclerk" | "pdf-pattern" | "rss";
+  kind: "legistar" | "civicclerk" | "pdf-pattern" | "rss" | "onbase";
   /** rss only: feed URL */
   feedUrl?: string;
+  /** onbase only: site root (https://host) and meeting type id -> body name. */
+  onbaseBase?: string;
+  onbaseTypes?: Record<string, string>;
   /** Legistar / CivicClerk client name */
   client?: string;
   /** Body names (or CivicClerk category names) to keep. Matching is case-insensitive substring. */
