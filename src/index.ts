@@ -1,3 +1,4 @@
+import { ensureSchema } from "./db";
 import { emailLayout, emailsEnabled, sendEmail } from "./email";
 import { geocode } from "./geocode";
 import { aboutPage, homePage, itemPage, message, placePage, placesIndex, privacyPage, proPage, type ItemRow } from "./pages";
@@ -132,6 +133,7 @@ async function sitemap(env: Env): Promise<Response> {
 
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    await ensureSchema(env);
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
 
@@ -185,6 +187,7 @@ export default {
   },
 
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    await ensureSchema(env);
     if (event.cron === "0 16 * * MON") ctx.waitUntil(runDigest(env).then(() => undefined));
     else ctx.waitUntil(runCollection(env).then(() => undefined));
   },

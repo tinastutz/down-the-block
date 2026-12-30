@@ -2,6 +2,7 @@ name = "down-the-block"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
+send_metrics = false
 
 # Collect agendas every 3 hours; weekly digest Mondays 16:00 UTC (8 AM Pacific).
 [triggers]
@@ -29,3 +30,9 @@ cpu_ms = 60000
 
 # Secrets (set in the Cloudflare dashboard, never in this file):
 #   ANTHROPIC_API_KEY, RESEND_API_KEY, ADMIN_KEY, PREVIEW_KEY
+
+# Lets src/db.ts import schema.sql as text, so tables are created automatically.
+[[rules]]
+type = "Text"
+globs = ["**/*.sql"]
+fallthrough = true
