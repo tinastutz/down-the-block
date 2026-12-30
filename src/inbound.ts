@@ -103,6 +103,12 @@ export function bodyFor(subject: string, text: string): string | null {
   return null;
 }
 
+/** Planning news that isn't a meeting agenda, from lists like Walnut Creek's Project Pipeline Report. */
+export function isPlanningNotice(subject: string, text: string): boolean {
+  return /project pipeline|development project|affordable housing|general plan|objective standards|sb ?9\b|housing element|planning update/i
+    .test(`${subject}\n${text.slice(0, 1500)}`);
+}
+
 export function agendaLinks(html: string | undefined, text: string): string[] {
   const urls = new Set<string>();
   for (const m of `${html ?? ""}\n${text}`.matchAll(/https:\/\/[^\s"'<>)]+/g)) {
@@ -141,13 +147,19 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
 
   const jurisdiction = jurisdictionFor(from, subject, text);
   if (!jurisdiction) return logInbox(env, from, subject, null, "ignored", "sender not on the list");
-  const body = bodyFor(subject, text);
+  const meetingBody = bodyFor(subject, text);
+  // Planning updates that aren't a meeting (a project pipeline report, a new development project,
+  // a housing update) go on the site as notices, but never trigger alerts.
+  const isNotice = !meetingBody && isPlanningNotice(subject, text);
+  const body = meetingBody ?? (isNotice ? "Planning notice" : null);
   if (!body) return logInbox(env, from, subject, jurisdiction, "not_planning");
   if (!env.ANTHROPIC_API_KEY) return logInbox(env, from, subject, jurisdiction, "error", "no ANTHROPIC_API_KEY");
 
-  const date = findDate(subject, text) ?? nowIso().slice(0, 10);
+  const date = isNotice ? nowIso().slice(0, 10) : findDate(subject, text) ?? nowIso().slice(0, 10);
   const startsAt = `${date}T00:00:00`;
-  const meetingId = `email:${jurisdiction}:${date}:${slugify(body, 30)}`;
+  const meetingId = isNotice
+    ? `email:${jurisdiction}:${date}:notice-${slugify(subject, 40)}`
+    : `email:${jurisdiction}:${date}:${slugify(body, 30)}`;
   const links = agendaLinks(email.html, text);
   const pdf = email.attachments.find((a) => /pdf/i.test(a.mimeType) && (typeof a.content === "string" ? a.content.length : (a.content as ArrayBuffer).byteLength) < 25_000_000);
 
@@ -172,7 +184,8 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
   for (const source of sources) {
     try {
       const agenda = await analyzeAgenda(env, { ...ctx, source });
-      const n = await saveAgendaItems(env, meetingId, jurisdiction, startsAt, agenda, links.map((url) => ({ name: "Agenda", url })));
+      const n = await saveAgendaItems(env, meetingId, jurisdiction, startsAt, agenda, links.map((url) => ({ name: isNotice ? "Notice" : "Agenda", url })));
+      if (isNotice) await env.DB.prepare("UPDATE items SET alerted_at = 'notice' WHERE meeting_id = ? AND alerted_at IS NULL").bind(meetingId).run();
       return logInbox(env, from, subject, jurisdiction, "read", `${n} land-use items from ${source.kind}${linkNote ? `; ${linkNote}` : ""}`);
     } catch (e) {
       lastError = (e as Error).message;

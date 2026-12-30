@@ -116,7 +116,7 @@ describe("email switches", () => {
   });
 });
 
-import { agendaLinks, bodyFor, jurisdictionFor } from "../src/inbound";
+import { agendaLinks, bodyFor, isPlanningNotice, jurisdictionFor } from "../src/inbound";
 describe("agenda notice emails", () => {
   it("knows city senders and vendor senders by their text", () => {
     expect(jurisdictionFor("clerk@elcerrito.gov", "", "")).toBe("el-cerrito");
@@ -165,5 +165,14 @@ describe("backfill readers", () => {
     expect(findDate2("Planning Commission - Regular Meeting - Nov 24, 2026")).toBe("2026-11-24");
     expect(findDate2("Design Review Board - Regular Meeting - Sept 3, 2026")).toBe("2026-09-03");
     expect(findDate2("Planning Commission on December 2, 2026")).toBe("2026-12-02");
+  });
+});
+
+describe("planning notices", () => {
+  it("treats pipeline reports as notices and leaves other news alone", () => {
+    expect(jurisdictionFor("walnutcreek@public.govdelivery.com", "City of Walnut Creek: Project Pipeline Report", "")).toBe("walnut-creek");
+    expect(bodyFor("Project Pipeline Report - December 2026", "")).toBeNull();
+    expect(isPlanningNotice("Project Pipeline Report - December 2026", "")).toBe(true);
+    expect(isPlanningNotice("Holiday tree collection", "Put your tree at the curb")).toBe(false);
   });
 });
