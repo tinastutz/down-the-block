@@ -27,8 +27,11 @@ export const pdfPattern: Collector = {
       if (!weekdays.has(local.getDay())) continue;
       const y = local.getFullYear(), m = local.getMonth() + 1, day = local.getDate();
       const url = urlFor(src.pdfUrlTemplate!, y, m, day);
-      const res = await fetch(url, { method: "HEAD", headers: { "user-agent": "DownTheBlock/0.1" } });
-      if (!res.ok || !(res.headers.get("content-type") ?? "").includes("pdf")) continue;
+      // GET rather than HEAD: some city servers refuse HEAD. The body is dropped unread.
+      const res = await fetch(url, { headers: { "user-agent": "DownTheBlock/0.1 (+https://downtheblockalerts.com/about)" } });
+      const isPdf = res.ok && (res.headers.get("content-type") ?? "").includes("pdf");
+      await res.body?.cancel();
+      if (!isPdf) continue;
       const date = `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
       out.push({
         externalId: date,

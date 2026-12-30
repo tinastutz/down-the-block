@@ -76,7 +76,8 @@ export async function collectAll(env: Env, log: RunLog, only?: string) {
     try {
       const meetings = await collectors[src.kind].collect(src, from, to);
       const n = await store(env, src, meetings);
-      log.add(`${src.id}: ${meetings.length} meetings, ${n} new rows`);
+      const note = (meetings as { note?: string }).note;
+      log.add(`${src.id}: ${meetings.length} meetings, ${n} new rows${note ? ` (${note})` : ""}`);
     } catch (e) {
       log.add(`${src.id}: ERROR ${(e as Error).message}`);
     }

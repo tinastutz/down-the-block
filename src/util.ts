@@ -71,8 +71,13 @@ export function formatMeetingTime(local: string): string {
 export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
-    headers: { accept: "application/json", "user-agent": "DownTheBlock/0.1 (+agenda alerts)", ...(init?.headers ?? {}) },
+    headers: { accept: "application/json", "user-agent": "DownTheBlock/0.1 (+https://downtheblockalerts.com/about)", ...(init?.headers ?? {}) },
   });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
+  if (!res.ok) {
+    // Keep a short piece of the reply so the dashboard shows why a site refused.
+    const snippet = (await res.text().catch(() => "")).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+    const server = res.headers.get("server") ?? "?";
+    throw new Error(`${res.status} ${res.statusText} (server: ${server}) "${snippet}" for ${url}`);
+  }
   return (await res.json()) as T;
 }

@@ -57,7 +57,7 @@ export async function collectCeqanet(env: Env, log: (s: string) => void): Promis
   }
   const urls: string[] = [];
   for (const [y, m] of months) {
-    const res = await fetch(`${BASE}/sitemap/${y}/${m}`, { headers: { "user-agent": "DownTheBlock/0.1" } });
+    const res = await fetch(`${BASE}/sitemap/${y}/${m}`, { headers: { "user-agent": "DownTheBlock/0.1 (+https://downtheblockalerts.com/about)" } });
     if (!res.ok) { log(`ceqanet sitemap ${y}/${m}: ${res.status}`); continue; }
     const xml = await res.text();
     for (const mm of xml.matchAll(/<loc>([^<]+)<\/loc>/g)) urls.push(mm[1].trim());
@@ -69,7 +69,7 @@ export async function collectCeqanet(env: Env, log: (s: string) => void): Promis
     const seen = await env.DB.prepare("SELECT 1 FROM ceqa_seen WHERE url = ?").bind(url).first();
     if (seen) continue;
     fetched++;
-    const res = await fetch(url, { headers: { "user-agent": "DownTheBlock/0.1" } });
+    const res = await fetch(url, { headers: { "user-agent": "DownTheBlock/0.1 (+https://downtheblockalerts.com/about)" } });
     if (!res.ok) continue; // try again next run
     const text = htmlToText(await res.text());
     const cc = isContraCosta(text);

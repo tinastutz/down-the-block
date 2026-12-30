@@ -41,15 +41,18 @@ export function findDate(...texts: (string | undefined)[]): string | undefined {
 
 export const rss: Collector = {
   async collect(src: SourceConfig, from: Date, to: Date): Promise<CollectedMeeting[]> {
-    const res = await fetch(src.feedUrl!, { headers: { "user-agent": "DownTheBlock/0.1" } });
+    const res = await fetch(src.feedUrl!, { headers: { "user-agent": "DownTheBlock/0.1 (+https://downtheblockalerts.com/about)" } });
     if (!res.ok) throw new Error(`${res.status} for ${src.feedUrl}`);
     const entries = parseRss(await res.text());
     const fromDay = from.toISOString().slice(0, 10), toDay = to.toISOString().slice(0, 10);
     const out: CollectedMeeting[] = [];
+    let bodyMatched = 0, dated = 0;
     for (const e of entries) {
       if (!bodyMatches(`${e.title} ${e.description ?? ""}`, src.bodies)) continue;
       if (/minutes|cancel/i.test(e.title)) continue;
+      bodyMatched++;
       const date = findDate(e.title, e.link, e.description);
+      if (date) dated++;
       if (!date || date < fromDay || date >= toDay) continue;
       const body = src.bodies.find((b) => new RegExp(b, "i").test(`${e.title} ${e.description ?? ""}`)) ?? src.bodies[0];
       out.push({
@@ -62,6 +65,8 @@ export const rss: Collector = {
         agendaPdfOnly: true,
       });
     }
+    // Surfaces in the run log, so an empty result can be told apart from a feed we can't read.
+    (out as CollectedMeeting[] & { note?: string }).note = `feed has ${entries.length} entries, ${bodyMatched} for these boards, ${dated} with a date`;
     return out;
   },
 };

@@ -36,7 +36,7 @@ export function normalizeAddress(address: string, fallbackCity?: string): string
 export async function geocode(address: string, fallbackCity?: string): Promise<GeoResult | null> {
   const q = normalizeAddress(address, fallbackCity);
   const url = `${CENSUS}?address=${encodeURIComponent(q)}&benchmark=Public_AR_Current&vintage=Current_Current&layers=Counties&format=json`;
-  const res = await fetch(url, { headers: { "user-agent": "DownTheBlock/0.1" } });
+  const res = await fetch(url, { headers: { "user-agent": "DownTheBlock/0.1 (+https://downtheblockalerts.com/about)" } });
   if (!res.ok) return null;
   const data = (await res.json()) as {
     result?: {
