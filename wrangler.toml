@@ -17,8 +17,8 @@ database_id = "8e62248e-4747-46a1-9341-95a92ce4d137"
 SITE_NAME = "Down the Block"
 SITE_URL = "https://downtheblockalerts.com"
 FROM_EMAIL = "Down the Block <alerts@downtheblockalerts.com>"
-# Model for agenda summaries. claude-haiku-5-5 is about 1/40th the cost.
-SUMMARY_MODEL = "claude-opus-5-6"
+# Model for agenda summaries (Tina chose Haiku, Dec 30). claude-opus-5-6 is the most capable, about 40x the cost.
+SUMMARY_MODEL = "claude-haiku-5-5"
 # Safety switches: the site stays private (preview key required, noindex) and
 # no email goes to anyone until these are set to "true" at launch.
 SITE_LIVE = "false"
