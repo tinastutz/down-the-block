@@ -8,6 +8,8 @@ import { escapeHtml, formatMeetingTime, milesBetween, nowIso, slugify } from "./
 
 const LOOKAHEAD_DAYS = 45;
 const LOOKBACK_DAYS = 3;
+/** First day of the one-time backfill, so the site opens with recent projects already on it. */
+export const BACKFILL_FROM = "2026-10-01";
 const MAX_ANALYSES_PER_RUN = 40;
 
 export interface RunLog {
@@ -202,8 +204,8 @@ export async function sendAlerts(env: Env, log: RunLog) {
     `SELECT m.source, i.id, i.slug, i.headline, i.summary, i.lat, i.lon, m.starts_at, m.body, m.jurisdiction
        FROM items i JOIN meetings m ON m.id = i.meeting_id
       WHERE i.is_land_use = 1 AND i.lat IS NOT NULL AND i.alerted_at IS NULL
-        AND (m.starts_at >= ? OR (m.source = 'ceqanet' AND i.first_seen >= ?))`,
-  ).bind(new Date().toISOString().slice(0, 10), new Date(Date.now() - 14 * 86400000).toISOString()).all<AlertRow>();
+        AND (m.starts_at >= ? OR (m.source = 'ceqanet' AND i.first_seen >= ? AND m.starts_at >= ?))`,
+  ).bind(new Date().toISOString().slice(0, 10), new Date(Date.now() - 14 * 86400000).toISOString(), new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10)).all<AlertRow>();
   if (items.results.length === 0) return;
   if (!emailsEnabled(env)) { log.add(`alerts: ${items.results.length} items ready, emails switched off`); return; }
   const subs = await env.DB.prepare(
@@ -277,6 +279,34 @@ export async function runCollection(env: Env, only?: string, analyzeLimit = MAX_
   await sendAlerts(env, log);
   await finishRun(env, id, log);
   return log.lines;
+}
+
+/**
+ * One-time load of agendas back to BACKFILL_FROM, from the sources that answer us openly
+ * (agenda feeds and predictable PDF addresses). Past meetings never trigger alerts, because
+ * alerts only go out for meetings from today on. The scheduled runs then read the PDFs.
+ */
+export async function runBackfill(env: Env): Promise<string[]> {
+  const log = newLog();
+  const id = await startRun(env, "backfill");
+  const from = new Date(`${BACKFILL_FROM}T00:00:00Z`);
+  const to = new Date(Date.now() + LOOKAHEAD_DAYS * 86400000);
+  for (const src of SOURCES) {
+    if (!src.enabled || (src.kind !== "rss" && src.kind !== "pdf-pattern")) continue;
+    try {
+      const meetings = await collectors[src.kind].collect(src, from, to);
+      const n = await store(env, src, meetings);
+      log.add(`backfill ${src.id}: ${meetings.length} meetings since ${BACKFILL_FROM}, ${n} new rows`);
+    } catch (e) {
+      log.add(`backfill ${src.id}: ERROR ${(e as Error).message}`);
+    }
+  }
+  await finishRun(env, id, log);
+  return log.lines;
+}
+
+export async function backfillDone(env: Env): Promise<boolean> {
+  return !!(await env.DB.prepare("SELECT 1 FROM runs WHERE kind = 'backfill' LIMIT 1").first());
 }
 
 export async function runDigest(env: Env): Promise<string[]> {

@@ -66,12 +66,13 @@ ${it.body.startsWith("State environmental notice") ? `<p class="note">This is a 
   return layout(env, { title: `${title} | ${jname} | ${env.SITE_NAME}`, description: it.summary ?? undefined, body, canonical: `${env.SITE_URL}/item/${it.slug}` });
 }
 
-export function homePage(env: Env, upcoming: ItemRow[]): string {
+export function homePage(env: Env, upcoming: ItemRow[], recent: ItemRow[] = []): string {
   const body = `<h1>Know what's being built down the block.</h1>
 <p>Free email alerts when a project near your address is on a Contra Costa planning agenda: new homes, stores, rezonings, cell towers and more. We read the county's and cities' agendas so you don't have to.</p>
 <div class="card">${subscribeForm()}<p class="note">Free. One email per nearby hearing, plus an optional weekly roundup. Unsubscribe any time.</p></div>
 <h2 style="margin-top:28px">Coming up</h2>
-${upcoming.length ? upcoming.map(itemCard).join("") : `<div class="card">New agendas are being read now. Check back soon.</div>`}`;
+${upcoming.length ? upcoming.map(itemCard).join("") : `<div class="card">New agendas are being read now. Check back soon.</div>`}
+${recent.length ? `<h2 style="margin-top:28px">Recently on agendas</h2><p class="note">Projects heard or filed in the last three months.</p>${recent.map(itemCard).join("")}` : ""}`;
   return layout(env, { title: `${env.SITE_NAME}: Contra Costa land-use hearing alerts`, description: "Free email alerts when a project near your address is on a Contra Costa County or city planning agenda.", body, canonical: env.SITE_URL });
 }
 

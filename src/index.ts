@@ -3,7 +3,7 @@ import { emailLayout, emailsEnabled, sendEmail } from "./email";
 import { geocode } from "./geocode";
 import { handleEmail } from "./inbound";
 import { aboutPage, homePage, itemPage, message, placePage, placesIndex, privacyPage, proPage, type ItemRow } from "./pages";
-import { runCollection, runDigest } from "./pipeline";
+import { backfillDone, runBackfill, runCollection, runDigest } from "./pipeline";
 import { JURISDICTION_NAMES, SOURCES } from "./sources/registry";
 import type { Env } from "./types";
 import { escapeHtml as h, nowIso, randomToken } from "./util";
@@ -150,7 +150,7 @@ async function adminPage(env: Env): Promise<Response> {
 <b>Accuracy:</b> ${accuracy} (goal 95%)<br><b>Land-use items:</b> ${lu.n}, ${lu.located ?? 0} placed on the map<br>
 <b>Items by status:</b> ${items.results.map((r) => `${h(r.status)} ${r.n}`).join(", ")}<br>
 <b>Emails:</b> ${!emailsEnabled(env) ? `off${env.SEND_EMAILS !== "false" && !env.MAILING_ADDRESS ? " (mailing address missing)" : ""}` : env.SEND_EMAILS === "test" ? "test addresses only" : "on"} · <b>Site:</b> ${env.SITE_LIVE === "true" ? "public" : "preview only"} · <b>Summary model:</b> ${h(env.SUMMARY_MODEL)}</div>
-<div class="card"><form method="post" action="/admin/run"><button>Read agendas now</button></form>
+<div class="card"><form method="post" action="/admin/run" style="display:inline"><button>Read agendas now</button></form> <form method="post" action="/admin/backfill" style="display:inline"><button>Load agendas since Oct 1</button></form>
 <p class="note">Last run: ${run ? `${h(run.kind)} ${h(run.started_at)}` : "never"}</p><pre style="white-space:pre-wrap;font-size:12px">${h(run?.log ?? "")}</pre></div>
 <div class="card"><h2>Check accuracy</h2><p class="note">Open the official agenda and mark each item. Unchecked items are first.</p><table>
 ${recent.results.map((r) => `<tr><td>${h(r.starts_at.slice(0, 10))}<br>${h(JURISDICTION_NAMES[r.jurisdiction] ?? r.jurisdiction)}</td><td><b>${h(r.headline)}</b><br><span class="note">${h(r.raw_title.slice(0, 200))}</span><br>Address: ${h(JSON.parse(r.addresses || "[]").join("; ") || "none")} → ${h(r.geocode_match ?? "not placed")}
@@ -187,6 +187,10 @@ export default {
         await runCollection(env, undefined, 8);
         return new Response(null, { status: 303, headers: { location: "/admin" } });
       }
+      if (path === "/admin/backfill" && req.method === "POST") {
+        await runBackfill(env);
+        return new Response(null, { status: 303, headers: { location: "/admin" } });
+      }
       if (path === "/admin/review" && req.method === "POST") {
         const f = await req.formData();
         await env.DB.prepare("UPDATE items SET review = ? WHERE id = ?").bind(String(f.get("review")), String(f.get("id"))).run();
@@ -202,7 +206,9 @@ export default {
     if (path === "/" ) {
       const today = new Date().toISOString().slice(0, 10);
       const rows = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.starts_at >= ? ORDER BY i.significance DESC, m.starts_at LIMIT 12`).bind(today).all<ItemRow>();
-      return html(homePage(env, rows.results));
+      const since = new Date(Date.now() - 92 * 86400000).toISOString().slice(0, 10);
+      const recent = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.starts_at < ? AND m.starts_at >= ? ORDER BY i.significance DESC, m.starts_at DESC LIMIT 12`).bind(today, since).all<ItemRow>();
+      return html(homePage(env, rows.results, recent.results));
     }
     if (path.startsWith("/item/")) {
       const slug = decodeURIComponent(path.slice(6));
@@ -234,6 +240,9 @@ export default {
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     await ensureSchema(env);
     if (event.cron === "0 16 * * MON") ctx.waitUntil(runDigest(env).then(() => undefined));
-    else ctx.waitUntil(runCollection(env).then(() => undefined));
+    else ctx.waitUntil((async () => {
+      if (!(await backfillDone(env))) await runBackfill(env);
+      await runCollection(env);
+    })());
   },
 };
