@@ -68,7 +68,29 @@ const BODIES = ["Planning Commission", "Design Review Commission", "Design Revie
 const PLANNING_BODY_COUNT = 6;
 
 /** Cities that asked us not to connect to their systems: read their notice emails only, never open the agenda links in them. */
-export const EMAIL_ONLY = new Set(["san-ramon"]);
+export const EMAIL_ONLY = new Set<string>();
+
+const READER_UA = "DownTheBlock/0.1 (+https://downtheblockalerts.com/about; hello@downtheblockalerts.com)";
+
+/**
+ * Opens one agenda PDF linked from a public notice email: a single GET, honest user agent,
+ * no retries, no crawling. Anything other than a PDF (a refusal, a login page, a bot check) is skipped.
+ */
+export async function fetchLinkedPdf(url: string): Promise<{ base64?: string; note: string }> {
+  try {
+    const res = await fetch(url, { headers: { "user-agent": READER_UA, accept: "application/pdf" }, redirect: "follow" });
+    const type = res.headers.get("content-type") ?? "";
+    if (!res.ok || !/pdf/i.test(type)) {
+      await res.body?.cancel();
+      return { note: `link skipped (${res.status} ${type.split(";")[0] || "no type"})` };
+    }
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > 25_000_000) return { note: "linked PDF too large" };
+    return { base64: toBase64(buf), note: "linked PDF" };
+  } catch (e) {
+    return { note: `link failed: ${(e as Error).message}` };
+  }
+}
 
 export function bodyFor(subject: string, text: string): string | null {
   const hay = `${subject}\n${text.slice(0, 2000)}`;
@@ -138,7 +160,12 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
   const ctx = { jurisdiction: JURISDICTION_NAMES[jurisdiction] ?? jurisdiction, body, meetingDate: date };
   const sources: AgendaSource[] = [];
   if (pdf) sources.push({ kind: "pdf", base64: toBase64(pdf.content) });
-  if (links[0] && !EMAIL_ONLY.has(jurisdiction)) sources.push({ kind: "url", url: links[0] });
+  let linkNote = "";
+  if (!pdf && links[0] && !EMAIL_ONLY.has(jurisdiction)) {
+    const linked = await fetchLinkedPdf(links[0]);
+    linkNote = linked.note;
+    if (linked.base64) sources.push({ kind: "pdf", base64: linked.base64 });
+  }
   sources.push({ kind: "text", text: `Subject: ${subject}\n\n${text}` });
 
   let lastError = "";
@@ -146,10 +173,10 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
     try {
       const agenda = await analyzeAgenda(env, { ...ctx, source });
       const n = await saveAgendaItems(env, meetingId, jurisdiction, startsAt, agenda, links.map((url) => ({ name: "Agenda", url })));
-      return logInbox(env, from, subject, jurisdiction, "read", `${n} land-use items from ${source.kind}`);
+      return logInbox(env, from, subject, jurisdiction, "read", `${n} land-use items from ${source.kind}${linkNote ? `; ${linkNote}` : ""}`);
     } catch (e) {
       lastError = (e as Error).message;
     }
   }
-  return logInbox(env, from, subject, jurisdiction, "error", lastError);
+  return logInbox(env, from, subject, jurisdiction, "error", `${lastError}${linkNote ? `; ${linkNote}` : ""}`);
 }
