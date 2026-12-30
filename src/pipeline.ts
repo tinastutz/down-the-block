@@ -2,7 +2,7 @@ import { geocode } from "./geocode";
 import { emailLayout, emailsEnabled, sendEmail } from "./email";
 import { collectCeqanet } from "./sources/ceqanet";
 import { collectors, JURISDICTION_NAMES, SOURCES } from "./sources/registry";
-import { analyzeAgendaPdf, analyzeItem, worthAnalyzing, type ItemAnalysis } from "./summarize";
+import { analyzeAgendaPdf, analyzeItem, worthAnalyzing, type AgendaAnalysis, type ItemAnalysis } from "./summarize";
 import type { CollectedMeeting, Env, SourceConfig } from "./types";
 import { escapeHtml, formatMeetingTime, milesBetween, nowIso, slugify } from "./util";
 
@@ -27,7 +27,7 @@ async function finishRun(env: Env, id: number, log: RunLog) {
   await env.DB.prepare("UPDATE runs SET finished_at = ?, log = ? WHERE id = ?").bind(nowIso(), log.lines.join("\n"), id).run();
 }
 
-function itemSlug(jurisdiction: string, date: string, title: string, id: string): string {
+export function itemSlug(jurisdiction: string, date: string, title: string, id: string): string {
   const short = id.split(":").pop()!.replace(/[^a-z0-9]/gi, "").slice(-6);
   return `${jurisdiction}/${date}-${slugify(title, 60)}-${short}`;
 }
@@ -133,6 +133,29 @@ async function saveAnalysis(env: Env, itemId: string, a: ItemAnalysis, city: str
   ).bind(a.is_land_use ? 1 : 0, a.headline, a.summary, a.project_type, a.units, a.significance, JSON.stringify(a.addresses), JSON.stringify(a.apns), lat, lon, match, env.SUMMARY_MODEL, nowIso(), itemId).run();
 }
 
+/** Stores each land-use item that the model found in one agenda; returns how many. */
+export async function saveAgendaItems(
+  env: Env,
+  meetingId: string,
+  jurisdiction: string,
+  startsAt: string,
+  agenda: AgendaAnalysis,
+  documents: { name: string; url: string }[],
+): Promise<number> {
+  let n = 0;
+  for (const [i, a] of agenda.items.entries()) {
+    if (!a.is_land_use) continue;
+    const childId = `${meetingId}:pdf:${a.agenda_number || i}`;
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO items (id, meeting_id, slug, agenda_number, raw_title, documents, status, first_seen)
+       VALUES (?, ?, ?, ?, ?, ?, 'new', ?)`,
+    ).bind(childId, meetingId, itemSlug(jurisdiction, startsAt.slice(0, 10), a.title, childId), a.agenda_number || null, a.title, JSON.stringify(documents), nowIso()).run();
+    await saveAnalysis(env, childId, a, cityFor(jurisdiction));
+    n++;
+  }
+  return n;
+}
+
 function cityFor(jurisdiction: string): string | undefined {
   return jurisdiction === "contra-costa-county" ? undefined : JURISDICTION_NAMES[jurisdiction];
 }
@@ -151,16 +174,7 @@ export async function analyzePending(env: Env, log: RunLog, limit = MAX_ANALYSES
       if (r.status === "pdf_agenda") {
         if (!r.agenda_url) { await env.DB.prepare("UPDATE items SET status = 'skipped' WHERE id = ?").bind(r.id).run(); continue; }
         const agenda = await analyzeAgendaPdf(env, { jurisdiction: jname, body: r.body, meetingDate: r.starts_at.slice(0, 10), agendaUrl: r.agenda_url });
-        let n = 0;
-        for (const [i, a] of agenda.items.entries()) {
-          const childId = `${r.meeting_id}:pdf:${a.agenda_number || i}`;
-          await env.DB.prepare(
-            `INSERT OR IGNORE INTO items (id, meeting_id, slug, agenda_number, raw_title, documents, status, first_seen)
-             VALUES (?, ?, ?, ?, ?, ?, 'new', ?)`,
-          ).bind(childId, r.meeting_id, itemSlug(r.jurisdiction, r.starts_at.slice(0, 10), a.title, childId), a.agenda_number || null, a.title, JSON.stringify([{ name: "Agenda", url: r.agenda_url }]), nowIso()).run();
-          await saveAnalysis(env, childId, a, cityFor(r.jurisdiction));
-          n++;
-        }
+        const n = await saveAgendaItems(env, r.meeting_id, r.jurisdiction, r.starts_at, agenda, [{ name: "Agenda", url: r.agenda_url }]);
         await env.DB.prepare("UPDATE items SET status = 'skipped', summarized_at = ? WHERE id = ?").bind(nowIso(), r.id).run();
         log.add(`${r.id}: read agenda PDF, ${n} land-use items`);
         continue;

@@ -34,3 +34,11 @@ npx wrangler d1 execute down-the-block --local --file=schema.sql
 npx wrangler dev          # needs a .dev.vars file with the secrets above
 npm test
 ```
+
+## Agenda notice emails
+
+Some cities turn away automated readers, so we follow them the way residents do: by subscribing to their
+agenda notices. Cloudflare Email Routing sends `agendas@downtheblockalerts.com` to this Worker (`src/inbound.ts`),
+which keeps notices from known city and agenda-vendor senders, reads the attached or linked agenda (or the
+notice text) with Claude, and stores the land-use items. Every notice is also forwarded to the `FORWARD_EMAIL`
+secret, so subscription confirmations reach a person. The dashboard lists recent notices.

@@ -94,3 +94,13 @@ CREATE TABLE IF NOT EXISTS early_signups (
   email TEXT PRIMARY KEY,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS inbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  received_at TEXT NOT NULL,
+  from_addr TEXT NOT NULL,
+  subject TEXT,
+  jurisdiction TEXT,
+  status TEXT NOT NULL,      -- ignored | not_planning | read | error
+  note TEXT
+);

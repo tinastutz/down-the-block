@@ -8,6 +8,8 @@ export interface Env {
   SEND_EMAILS: string;
   MAILING_ADDRESS?: string;
   TEST_EMAILS?: string;
+  /** Verified Email Routing destination that gets a copy of every agenda notice */
+  FORWARD_EMAIL?: string;
   ANTHROPIC_API_KEY?: string;
   RESEND_API_KEY?: string;
   ADMIN_KEY?: string;

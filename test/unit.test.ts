@@ -115,3 +115,22 @@ describe("email switches", () => {
     expect(mayEmail({ ...base, SEND_EMAILS: "true" }, "other@z.com")).toBe(true);
   });
 });
+
+import { agendaLinks, bodyFor, jurisdictionFor } from "../src/inbound";
+describe("agenda notice emails", () => {
+  it("knows city senders and vendor senders by their text", () => {
+    expect(jurisdictionFor("clerk@elcerrito.gov", "", "")).toBe("el-cerrito");
+    expect(jurisdictionFor("noreply@notify.cityoforinda.gov", "", "")).toBe("orinda");
+    expect(jurisdictionFor("noreply@civicclerk.com", "City of Walnut Creek: Planning Commission agenda", "")).toBe("walnut-creek");
+    expect(jurisdictionFor("spam@example.com", "Planning Commission", "Orinda")).toBeNull();
+    expect(jurisdictionFor("x@evilelcerrito.gov", "", "")).toBeNull();
+  });
+  it("finds planning bodies, and councils only for land use", () => {
+    expect(bodyFor("Planning Commission Regular Meeting - January 13, 2027", "")).toBe("Planning Commission");
+    expect(bodyFor("City Council agenda", "Public hearing: rezoning of 12 acres")).toBe("City Council");
+    expect(bodyFor("City Council agenda", "Proclamations and budget")).toBeNull();
+  });
+  it("pulls agenda links", () => {
+    expect(agendaLinks('<a href="https://x.gov/AgendaCenter/ViewFile/Agenda/_01132027-1">Agenda</a> <a href="https://x.gov/news">news</a>', "")).toEqual(["https://x.gov/AgendaCenter/ViewFile/Agenda/_01132027-1"]);
+  });
+});
