@@ -145,7 +145,9 @@ export default {
       const setCookie = url.searchParams.get("key") ? { "set-cookie": `admin=${env.ADMIN_KEY}; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000` } : {};
       if (path === "/admin" && req.method === "GET") { const r = await adminPage(env); Object.entries(setCookie).forEach(([k, v]) => r.headers.set(k, v)); return r; }
       if (path === "/admin/run" && req.method === "POST") {
-        ctx.waitUntil(runCollection(env));
+        // Runs while the page waits (a background task would be cut off after 30 seconds).
+        // Summaries are capped at 8 here; the 3-hourly scheduled run does the rest.
+        await runCollection(env, undefined, 8);
         return new Response(null, { status: 303, headers: { location: "/admin" } });
       }
       if (path === "/admin/review" && req.method === "POST") {

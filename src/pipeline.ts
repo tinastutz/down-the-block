@@ -254,11 +254,11 @@ export async function sendWeeklyDigest(env: Env, log: RunLog) {
   log.add(`digest: ${sent} sent`);
 }
 
-export async function runCollection(env: Env, only?: string): Promise<string[]> {
+export async function runCollection(env: Env, only?: string, analyzeLimit = MAX_ANALYSES_PER_RUN): Promise<string[]> {
   const log = newLog();
   const id = await startRun(env, "collect");
   await collectAll(env, log, only);
-  await analyzePending(env, log);
+  await analyzePending(env, log, analyzeLimit);
   await sendAlerts(env, log);
   await finishRun(env, id, log);
   return log.lines;
