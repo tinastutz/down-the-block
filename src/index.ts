@@ -52,6 +52,7 @@ function comingSoon(env: Env, joined: boolean): Response {
 <p>Free email alerts when a project near your address comes up at a planning hearing in Contra Costa County or one of its cities. We read the public agendas and summarize them in plain English.</p>
 <p><b>Launching in January 2027.</b></p>
 ${form}
+<p style="margin-top:32px;color:#6b7280;font-size:14px">Questions? Email <a href="mailto:hello@downtheblockalerts.com" style="color:#1d4ed8">hello@downtheblockalerts.com</a>.</p>
 </main></body></html>`);
 }
 
