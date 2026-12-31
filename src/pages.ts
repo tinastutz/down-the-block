@@ -167,7 +167,7 @@ ${it.file_number ? `<div><b>File number</b>${h(it.file_number)}</div>` : ""}
 <div><b>On the agenda as${it.agenda_number ? ` item ${h(it.agenda_number)}` : ""}</b>${h(it.raw_title)}</div>
 </div>
 ${links ? `<p class="links">${links}</p>` : ""}
-<h2 style="font-size:20px;margin-top:22px">${isCeqa ? "About this notice" : past ? "What happens next" : "How to weigh in"}</h2>
+<h2 style="font-size:20px;margin-top:22px">${isCeqa ? "About this notice" : past ? "What happens next" : "How to have your say"}</h2>
 <p style="margin-top:4px">${how}</p>
 </article>
 <div class="section">${subscribeForm(prefill, street ? `Get alerts for the blocks around ${street}` : `Get alerts for your block in ${cityShort}`)}</div>
@@ -189,9 +189,9 @@ ${related.length ? `<section class="section"><div class="section-head"><h2>More 
 }
 
 const STEPS = `<div class="steps">
-<div class="step"><b><span class="num">1</span>Add your address</b><p>Pick how close counts: a quarter mile up to a mile.</p></div>
-<div class="step"><b><span class="num">2</span>We read the agendas</b><p>Every few hours we check the county's and cities' planning agendas and state notices.</p></div>
-<div class="step"><b><span class="num">3</span>Get a plain-English email</b><p>What's proposed, when the hearing is, and how to weigh in.</p></div></div>`;
+<div class="step"><b><span class="num">1</span>Tell us where you live</b><p>And how close counts: your street, or the whole neighborhood.</p></div>
+<div class="step"><b><span class="num">2</span>We watch City Hall for you</b><p>Planning agendas get posted on a dozen different city websites. We check them all, several times a day.</p></div>
+<div class="step"><b><span class="num">3</span>You get a heads-up</b><p>A short email: what's proposed, when it's up for a vote, and how to have your say.</p></div></div>`;
 
 function cityChips(): string {
   return `<div class="chips">${Object.entries(JURISDICTION_NAMES).map(([slug, name]) => `<a class="chip" href="/places/${slug}">${h(name)}</a>`).join("")}</div>`;
@@ -218,7 +218,7 @@ export function placePage(env: Env, slug: string, items: ItemRow[]): string {
   const past = items.filter((i) => i.starts_at.slice(0, 10) < today);
   const list = (rows: ItemRow[]) => `<div class="grid">${rows.map(itemCard).join("")}</div>`;
   const body = `<p class="crumb"><a href="/places">← All cities</a></p><h1>New projects and planning hearings in ${h(short)}</h1>
-<p class="lede">Housing, stores, rezonings and other land-use items from ${h(name)}'s public agendas, explained in plain English.</p>
+<p class="lede">Housing, stores, rezonings and other land-use items from ${h(name)}'s public agendas, written so you don't need a planning degree to follow them.</p>
 ${subscribeForm("", `Get alerts for your address in ${short}`)}
 <section class="section"><div class="section-head"><h2>Coming up</h2></div>${upcoming.length ? list(upcoming) : `<div class="card empty">Nothing on upcoming agendas yet. New agendas are usually posted a week before each meeting.</div>`}</section>
 ${past.length ? `<section class="section"><div class="section-head"><h2>Recently heard or filed</h2></div>${list(past)}</section>` : ""}`;
@@ -226,7 +226,7 @@ ${past.length ? `<section class="section"><div class="section-head"><h2>Recently
     { "@type": "ListItem", position: 1, name: env.SITE_NAME, item: env.SITE_URL },
     { "@type": "ListItem", position: 2, name, item: `${env.SITE_URL}/places/${slug}` },
   ] };
-  return layout(env, { title: `${short} planning hearings and new projects | ${env.SITE_NAME}`, description: `Upcoming planning commission and zoning hearings in ${short}, CA, with plain-English summaries of each project and free email alerts for your address.`, body, canonical: `${env.SITE_URL}/places/${slug}`, jsonLd: [crumbs] });
+  return layout(env, { title: `${short} planning hearings and new projects | ${env.SITE_NAME}`, description: `Upcoming planning commission and zoning hearings in ${short}, CA, with a short summary of each project and free email alerts for your address.`, body, canonical: `${env.SITE_URL}/places/${slug}`, jsonLd: [crumbs] });
 }
 
 export function placesIndex(env: Env, covered: Set<string>): string {
@@ -251,7 +251,7 @@ export function comingSoonPage(env: Env, joined: boolean): string {
 <header class="site-head"><div class="wrap"><span class="logo">${LOGO}<span>${h(env.SITE_NAME)}</span></span></div></header>
 <main class="wrap" style="max-width:680px"><section class="hero"><span class="eyebrow">Launching January 2027</span>
 <h1>Know what's being built down the block.</h1>
-<p class="lede">Free email alerts when a project near your address comes up at a planning hearing in Contra Costa County or one of its cities. We read the public agendas and explain them in plain English.</p>
+<p class="lede">Free email alerts when a project near your address comes up at a planning hearing in Contra Costa County or one of its cities. We read the city agendas so you don't have to.</p>
 ${form}</section>${STEPS}</main>
 <footer class="site-foot"><div class="wrap" style="max-width:680px">Questions? Email <a href="mailto:hello@downtheblockalerts.com">hello@downtheblockalerts.com</a>.</div></footer></body></html>`;
 }
@@ -277,7 +277,7 @@ export function proPage(env: Env): string {
 
 export function aboutPage(env: Env): string {
   return layout(env, { title: `About | ${env.SITE_NAME}`, body: `<div class="card"><h1>About ${h(env.SITE_NAME)}</h1>
-<p>California law requires cities and counties to post meeting agendas ahead of time, but they're spread across dozens of websites and written in planning language. ${h(env.SITE_NAME)} reads the public agendas of Contra Costa County and its cities several times a day, picks out land-use items, and writes a short plain-English summary of each one.</p>
+<p>California law requires cities and counties to post meeting agendas ahead of time, but they're spread across dozens of websites and written in planning language. ${h(env.SITE_NAME)} reads the public agendas of Contra Costa County and its cities several times a day, picks out land-use items, and writes a short summary anyone can follow.</p>
 <p>When an item's address is near yours, we email you. Each page links to the official agenda, which is always the final word. AI summaries can contain mistakes; if you spot one, reply to any of our emails.</p>
 <p>Some projects, such as certain affordable housing and backyard homes, are approved without a public hearing under state law, so they may never appear on an agenda.</p></div>` });
 }
