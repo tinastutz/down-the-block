@@ -1,3 +1,4 @@
+import { runProjectLists } from "./projectLists";
 import { geocode } from "./geocode";
 import { emailLayout, emailsEnabled, sendEmail } from "./email";
 import { collectCeqanet, htmlToText } from "./sources/ceqanet";
@@ -143,6 +144,10 @@ async function storeCeqa(env: Env, notices: Awaited<ReturnType<typeof collectCeq
       `INSERT OR IGNORE INTO items (id, meeting_id, slug, file_number, raw_title, raw_text, documents, status, first_seen)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?)`,
     ).bind(id, meetingId, itemSlug(jurisdiction, date, n.title, id), `SCH ${n.sch}`, n.title, n.text, JSON.stringify([{ name: "CEQAnet notice", url: n.url }]), now).run();
+    if (/\bNOE\b|exempt/i.test(n.docType ?? "")) {
+      await env.DB.prepare("INSERT OR IGNORE INTO item_status (item_id, status, note, updated_at) VALUES (?, 'exempt_notice', ?, ?)")
+        .bind(id, "Filed with the state as exempt from environmental review.", now).run();
+    }
   }
 }
 
@@ -155,7 +160,7 @@ export function jurisdictionFromCity(city?: string): string {
   return "contra-costa-county";
 }
 
-async function saveAnalysis(env: Env, itemId: string, a: ItemAnalysis, city: string | undefined) {
+export async function saveAnalysis(env: Env, itemId: string, a: ItemAnalysis, city: string | undefined) {
   let lat: number | null = null, lon: number | null = null, match: string | null = null;
   if (a.is_land_use) {
     for (const addr of a.addresses) {
@@ -263,7 +268,7 @@ export async function sendAlerts(env: Env, log: RunLog) {
     `SELECT m.source, i.id, i.slug, i.headline, i.summary, i.lat, i.lon, m.starts_at, m.body, m.jurisdiction
        FROM items i JOIN meetings m ON m.id = i.meeting_id
       WHERE i.is_land_use = 1 AND i.lat IS NOT NULL AND i.alerted_at IS NULL
-        AND (m.starts_at >= ? OR (m.source = 'ceqanet' AND i.first_seen >= ? AND m.starts_at >= ?))`,
+        AND (m.starts_at >= ? OR ((m.source = 'ceqanet' OR m.source LIKE 'list:%') AND i.first_seen >= ? AND m.starts_at >= ?))`,
   ).bind(new Date().toISOString().slice(0, 10), new Date(Date.now() - 14 * 86400000).toISOString(), new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10)).all<AlertRow>();
   if (items.results.length === 0) return;
   if (!emailsEnabled(env)) { log.add(`alerts: ${items.results.length} items ready, emails switched off`); return; }
@@ -280,9 +285,10 @@ export async function sendAlerts(env: Env, log: RunLog) {
       const itemUrl = `${env.SITE_URL}/item/${it.slug}`;
       const unsub = `${env.SITE_URL}/unsubscribe?t=${s.token}`;
       const dist = miles < 0.1 ? "right by" : `${miles.toFixed(1)} miles from`;
-      const isNotice = it.source === "ceqanet";
-      const when = isNotice ? `Filed ${formatMeetingTime(it.starts_at)}` : formatMeetingTime(it.starts_at);
-      const lead = isNotice ? `A new environmental notice was filed for a project ${dist}` : `A hearing is coming up ${dist}`;
+      const isList = it.source.startsWith("list:");
+      const isNotice = it.source === "ceqanet" || isList;
+      const when = isList ? `Listed by the city ${formatMeetingTime(it.starts_at)}` : isNotice ? `Filed ${formatMeetingTime(it.starts_at)}` : formatMeetingTime(it.starts_at);
+      const lead = isList ? `The city listed a new project ${dist}` : isNotice ? `A new environmental notice was filed for a project ${dist}` : `A hearing is coming up ${dist}`;
       const html = emailLayout(env, `<p style="margin-top:0">${lead} ${escapeHtml(s.address)}.</p>
 <h2 style="font-size:18px;margin:12px 0">${escapeHtml(it.headline)}</h2>
 <p>${escapeHtml(it.summary)}</p>
@@ -334,6 +340,7 @@ export async function runCollection(env: Env, only?: string, analyzeLimit = MAX_
   const log = newLog();
   const id = await startRun(env, "collect");
   await collectAll(env, log, only);
+  if (!only) await runProjectLists(env, log);
   await analyzePending(env, log, analyzeLimit);
   await readableSlugs(env, log);
   await sendAlerts(env, log);

@@ -41,7 +41,7 @@ button:hover,.btn:hover{background:var(--green-dark);color:#fff}
 .item h3{font-size:18px}.meta{color:var(--muted);font-size:14px}
 .item .sum{margin:8px 0 0;font-size:15px;color:#33403b;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .tags{margin:8px 0 0;display:flex;flex-wrap:wrap;gap:6px}.tag{display:inline-block;background:var(--green-soft);color:var(--green-dark);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600;text-transform:capitalize}
-.empty{color:var(--muted)}
+.empty{color:var(--muted)}.tag.status{background:var(--amber-soft);color:#7a3f06;text-transform:none}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.chip{display:inline-block;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 14px;font-size:15px;text-decoration:none;color:var(--ink)}
 .chip:hover{border-color:var(--green);color:var(--green)}.chip.soon{color:var(--muted);border-style:dashed}
 .crumb{font-size:14px;margin:22px 0 0}.crumb a{text-decoration:none}
@@ -94,7 +94,19 @@ export interface ItemRow {
   slug: string; headline: string | null; summary: string | null; raw_title: string; project_type: string | null; units: number | null;
   addresses: string | null; file_number: string | null; agenda_number: string | null; documents: string | null;
   starts_at: string; body: string; jurisdiction: string; location: string | null; agenda_url: string | null; meeting_url: string | null;
+  list_status?: string | null; list_note?: string | null;
 }
+
+/** How a project's standing reads to a neighbor, from a city project list or a state exemption notice. */
+export const STATUS_LABEL: Record<string, string> = {
+  in_review: "In review",
+  approved_no_hearing: "Approved without a hearing",
+  approved: "Approved",
+  hearing_scheduled: "Hearing scheduled",
+  denied_or_withdrawn: "Denied or withdrawn",
+  under_construction: "Being built",
+  exempt_notice: "Exempt from environmental review",
+};
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -106,7 +118,9 @@ function dateBadge(startsAt: string, today: string): string {
 
 function tags(it: ItemRow): string {
   const t = [it.project_type ? it.project_type.replace(/_/g, " ") : "", it.units ? `${it.units} homes` : ""].filter(Boolean);
-  return t.length ? `<div class="tags">${t.map((x) => `<span class="tag">${h(x)}</span>`).join("")}</div>` : "";
+  const label = it.list_status ? STATUS_LABEL[it.list_status] : "";
+  if (!t.length && !label) return "";
+  return `<div class="tags">${label ? `<span class="tag status">${h(label)}</span>` : ""}${t.map((x) => `<span class="tag">${h(x)}</span>`).join("")}</div>`;
 }
 
 function todayPacific(): string {
@@ -137,21 +151,28 @@ export function itemPage(env: Env, it: ItemRow, related: ItemRow[] = []): string
   const title = it.headline || it.raw_title;
   const street = firstStreet(addrs);
   const isCeqa = it.body.startsWith("State environmental notice");
+  const isList = it.body === "City project list";
   const date = it.starts_at.slice(0, 10);
   const past = date < todayPacific();
   const when = formatMeetingTime(it.starts_at);
   const url = `${env.SITE_URL}/item/${it.slug}`;
   const lead = street && !title.includes(street) ? `${street}, ${cityShort}: ${title}` : `${title}, ${cityShort}`;
   const pageTitle = clip(lead, 72);
-  const description = clip(`${isCeqa ? `Filed ${when}` : `${past ? "Heard" : "Public hearing"} ${when}`} before the ${jname} ${it.body}. ${it.summary ?? it.raw_title}`, 158);
+  const description = clip(`${isList ? `${STATUS_LABEL[it.list_status ?? ""] ?? "Listed"} in ${cityShort}.` : isCeqa ? `Filed ${when}.` : `${past ? "Heard" : "Public hearing"} ${when} before the ${jname} ${it.body}.`} ${it.summary ?? it.raw_title}`, 158);
   const links = [
-    it.agenda_url ? `<a href="${h(it.agenda_url)}" rel="nofollow">Official agenda</a>` : "",
+    it.agenda_url && !isList ? `<a href="${h(it.agenda_url)}" rel="nofollow">Official agenda</a>` : "",
     it.meeting_url ? `<a href="${h(it.meeting_url)}" rel="nofollow">Meeting page</a>` : "",
-    ...docs.filter((d) => d.url !== it.agenda_url).slice(0, 6).map((d) => `<a href="${h(d.url)}" rel="nofollow">${h(d.name)}</a>`),
+    ...docs.filter((d) => isList || d.url !== it.agenda_url).slice(0, 6).map((d) => `<a href="${h(d.url)}" rel="nofollow">${h(d.name)}</a>`),
   ].filter(Boolean).join("");
   const prefill = street ? `${street}, ${cityShort}` : "";
-  const how = isCeqa
-    ? "This is a notice filed with the state under CEQA, California's environmental review law. Some projects are approved without a public hearing, so this may be the only public notice. The notice lists who to send comments to."
+  const how = isList
+    ? it.list_status === "approved_no_hearing"
+      ? `The city approved this without a public hearing, which state law allows for some projects, such as backyard homes, lot splits under SB 9 and some affordable housing. There's usually no comment period, but you can ask the city's planning department about it.`
+      : it.list_status === "in_review" || it.list_status === "hearing_scheduled"
+        ? `This is on ${h(cityShort)}'s list of projects under review. If it's set for a public hearing, we'll send an alert to anyone signed up nearby. You can also contact the city's planning department to ask about it or send comments.`
+        : `This comes from ${h(cityShort)}'s list of development projects. The city's planning department can tell you more.`
+    : isCeqa
+    ? `This is a notice filed with the state under CEQA, California's environmental review law.${it.list_status === "exempt_notice" ? " An exemption notice usually means the project was approved, and some are approved without a public hearing." : " Some projects are approved without a public hearing, so this may be the only public notice."} The notice lists who to contact.`
     : past
       ? `This hearing has happened. The ${h(it.body)} may have approved, denied or continued it; the meeting minutes and video on the city's site say which. Projects often come back for more hearings, and alerts will tell you if this one does.`
       : `You can speak at the hearing or send written comments to the ${h(it.body)} before it meets. The official agenda says how and by when.`;
@@ -161,13 +182,13 @@ export function itemPage(env: Env, it: ItemRow, related: ItemRow[] = []): string
 <div class="meta">${street ? `${h(street)} · ` : ""}${h(jname)} · ${h(it.body)}</div>
 ${it.summary ? `<p style="font-size:18px;margin:16px 0 4px">${h(it.summary)}</p><p class="ai">Summary written by AI from the public agenda.</p>` : ""}
 <div class="facts">
-<div><b>${isCeqa ? "Filed with the state" : past ? "Heard" : "Hearing"}</b>${h(when)}${it.location ? `<br>${h(it.location)}` : ""}</div>
+${isList ? `<div><b>Where it stands</b>${h(STATUS_LABEL[it.list_status ?? ""] ?? "Listed")}${it.list_note ? `<br>${h(it.list_note)}` : ""}</div><div><b>First listed by the city</b>${h(when)}</div>` : `<div><b>${isCeqa ? "Filed with the state" : past ? "Heard" : "Hearing"}</b>${h(when)}${it.location ? `<br>${h(it.location)}` : ""}</div>`}
 ${addrs.length ? `<div><b>Location</b>${addrs.map(h).join("<br>")}</div>` : ""}
 ${it.file_number ? `<div><b>File number</b>${h(it.file_number)}</div>` : ""}
-<div><b>On the agenda as${it.agenda_number ? ` item ${h(it.agenda_number)}` : ""}</b>${h(it.raw_title)}</div>
+<div><b>${isList ? "Listed as" : isCeqa ? "Filed as" : `On the agenda as${it.agenda_number ? ` item ${h(it.agenda_number)}` : ""}`}</b>${h(it.raw_title)}</div>
 </div>
 ${links ? `<p class="links">${links}</p>` : ""}
-<h2 style="font-size:20px;margin-top:22px">${isCeqa ? "About this notice" : past ? "What happens next" : "How to have your say"}</h2>
+<h2 style="font-size:20px;margin-top:22px">${isList || isCeqa ? "About this project" : past ? "What happens next" : "How to have your say"}</h2>
 <p style="margin-top:4px">${how}</p>
 </article>
 <div class="section">${subscribeForm(prefill, street ? `Get alerts for the blocks around ${street}` : `Get alerts for your block in ${cityShort}`)}</div>
@@ -177,7 +198,7 @@ ${related.length ? `<section class="section"><div class="section-head"><h2>More 
     { "@type": "ListItem", position: 2, name: jname, item: `${env.SITE_URL}/places/${it.jurisdiction}` },
     { "@type": "ListItem", position: 3, name: title, item: url },
   ] };
-  const event = isCeqa ? null : {
+  const event = isCeqa || isList ? null : {
     "@context": "https://schema.org", "@type": "Event", name: `${title} (${jname} ${it.body})`, description: it.summary ?? it.raw_title,
     startDate: it.starts_at.includes("T00:00") ? date : it.starts_at, eventStatus: "https://schema.org/EventScheduled",
     eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode", url,
@@ -202,7 +223,7 @@ export function homePage(env: Env, upcoming: ItemRow[], recent: ItemRow[] = [], 
 <h1>Know what's being built down the block.</h1>
 <p class="lede">Before a new building, store or cell tower gets approved, it goes in front of a city board at a public meeting. Most people find out after. We'll email you when something near your home is on the schedule.</p>
 ${subscribeForm()}</section>
-${STEPS}
+${STEPS}<p class="fine">Some homes are approved without a hearing. We include them when the city lists them, but we may not catch every one.</p>
 <section class="section"><div class="section-head"><h2>Coming up</h2><p>On upcoming agendas</p></div>
 ${upcoming.length ? `<div class="grid">${upcoming.map(itemCard).join("")}</div>` : `<div class="card empty">Nothing new on the calendar yet. Cities usually post agendas about a week before each meeting.</div>`}</section>
 ${recent.length ? `<section class="section"><div class="section-head"><h2>Recently on agendas</h2><p>From the last three months</p></div><div class="grid">${recent.map(itemCard).join("")}</div></section>` : ""}
@@ -218,7 +239,8 @@ export function placePage(env: Env, slug: string, items: ItemRow[]): string {
   const past = items.filter((i) => i.starts_at.slice(0, 10) < today);
   const list = (rows: ItemRow[]) => `<div class="grid">${rows.map(itemCard).join("")}</div>`;
   const body = `<p class="crumb"><a href="/places">← All cities</a></p><h1>New projects and planning hearings in ${h(short)}</h1>
-<p class="lede">Housing, stores, rezonings and other land-use items from ${h(name)}'s public agendas, written so you don't need a planning degree to follow them.</p>
+<p class="lede">Housing, stores, rezonings and other land-use items from ${h(name)}'s public agendas and project lists, written so you don't need a planning degree to follow them.</p>
+<p class="fine">Some homes are approved without a hearing. We include them when the city lists them, but we may not catch every one.</p>
 ${subscribeForm("", `Get alerts for your address in ${short}`)}
 <section class="section"><div class="section-head"><h2>Coming up</h2></div>${upcoming.length ? list(upcoming) : `<div class="card empty">Nothing on upcoming agendas yet. New agendas are usually posted a week before each meeting.</div>`}</section>
 ${past.length ? `<section class="section"><div class="section-head"><h2>Recently heard or filed</h2></div>${list(past)}</section>` : ""}`;
@@ -277,7 +299,7 @@ export function aboutPage(env: Env): string {
   return layout(env, { title: `About | ${env.SITE_NAME}`, body: `<div class="card"><h1>About ${h(env.SITE_NAME)}</h1>
 <p>California law requires cities and counties to post meeting agendas ahead of time, but they're spread across dozens of websites and written in planning language. ${h(env.SITE_NAME)} reads the public agendas of Contra Costa County and its cities several times a day, picks out land-use items, and writes a short summary anyone can follow.</p>
 <p>When an item's address is near yours, we email you. Each page links to the official agenda, which is always the final word. AI summaries can contain mistakes; if you spot one, reply to any of our emails.</p>
-<p>Some projects, such as certain affordable housing and backyard homes, are approved without a public hearing under state law, so they may never appear on an agenda.</p></div>` });
+<p>Some homes are approved without a hearing. We include them when the city lists them, but we may not catch every one. We read city project lists and state environmental notices to find them.</p></div>` });
 }
 
 export function privacyPage(env: Env): string {

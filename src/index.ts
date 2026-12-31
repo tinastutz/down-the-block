@@ -3,13 +3,15 @@ import { emailLayout, emailsEnabled, sendEmail } from "./email";
 import { geocode } from "./geocode";
 import { handleEmail } from "./inbound";
 import { aboutPage, comingSoonPage, homePage, itemPage, message, placePage, placesIndex, privacyPage, proPage, type ItemRow } from "./pages";
+import { PROJECT_LISTS } from "./projectLists";
 import { backfillDone, runBackfill, runCollection, runDigest } from "./pipeline";
 import { JURISDICTION_NAMES, NOTICE_CITIES, SOURCES } from "./sources/registry";
 import type { Env } from "./types";
 import { escapeHtml as h, nowIso, randomToken } from "./util";
 
 const ITEM_SELECT = `SELECT i.slug, i.headline, i.summary, i.raw_title, i.project_type, i.units, i.addresses, i.file_number, i.agenda_number, i.documents,
-  m.starts_at, m.body, m.jurisdiction, m.location, m.agenda_url, m.meeting_url FROM items i JOIN meetings m ON m.id = i.meeting_id`;
+  m.starts_at, m.body, m.jurisdiction, m.location, m.agenda_url, m.meeting_url, st.status AS list_status, st.note AS list_note
+  FROM items i JOIN meetings m ON m.id = i.meeting_id LEFT JOIN item_status st ON st.item_id = i.id`;
 
 function html(body: string, status = 200, extra: Record<string, string> = {}): Response {
   return new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", ...extra } });
@@ -125,6 +127,7 @@ async function adminPage(env: Env): Promise<Response> {
   const errors = await env.DB.prepare("SELECT id, error FROM items WHERE status = 'error' ORDER BY first_seen DESC LIMIT 10").all<{ id: string; error: string }>();
   const mail = await env.DB.prepare("SELECT sent_at, to_addr, subject, ok, reason FROM email_log ORDER BY id DESC LIMIT 10").all<{ sent_at: string; to_addr: string; subject: string; ok: number; reason: string | null }>();
   const inbox = await env.DB.prepare("SELECT received_at, from_addr, subject, jurisdiction, status, note FROM inbox ORDER BY id DESC LIMIT 15").all<{ received_at: string; from_addr: string; subject: string; jurisdiction: string | null; status: string; note: string }>();
+  const lists = await env.DB.prepare("SELECT list_id, read_on, note FROM list_reads").all<{ list_id: string; read_on: string | null; note: string | null }>();
   const accuracy = lu.reviewed ? `${Math.round((100 * lu.ok) / lu.reviewed)}% of ${lu.reviewed} checked` : "none checked yet";
   const reviewForm = (id: string) => ["ok", "wrong_address", "wrong_date", "wrong_summary", "not_land_use"]
     .map((v) => `<form method="post" action="/admin/review" style="display:inline"><input type="hidden" name="id" value="${h(id)}"><input type="hidden" name="review" value="${v}"><button style="padding:2px 6px;font-size:12px">${v.replace("_", " ")}</button></form>`).join(" ");
@@ -139,6 +142,7 @@ async function adminPage(env: Env): Promise<Response> {
 ${recent.results.map((r) => `<tr><td>${h(r.starts_at.slice(0, 10))}<br>${h(JURISDICTION_NAMES[r.jurisdiction] ?? r.jurisdiction)}</td><td><b>${h(r.headline)}</b><br><span class="note">${h(r.raw_title.slice(0, 200))}</span><br>Address: ${h(JSON.parse(r.addresses || "[]").join("; ") || "none")} → ${h(r.geocode_match ?? "not placed")}
 ${r.agenda_url ? `<br><a href="${h(r.agenda_url)}">agenda</a>` : ""}</td><td>${r.review ? h(r.review) : reviewForm(r.id)}</td></tr>`).join("")}</table></div>
 <div class="card"><h2>Sources</h2><ul>${SOURCES.map((s) => `<li>${h(s.jurisdictionName)}: ${h(s.kind)} ${s.enabled ? "" : "(off)"} ${s.note ? `<span class="note">${h(s.note)}</span>` : ""}</li>`).join("")}</ul>
+<h2>City project lists</h2><ul>${PROJECT_LISTS.map((l) => { const r = lists.results.find((x) => x.list_id === l.id); return `<li>${h(l.city)}: ${l.enabled ? (r ? `read ${h(r.read_on ?? "")}${r.note ? ` <span class="note">error: ${h(r.note)}</span>` : ""}` : "not read yet") : `off <span class="note">${h(l.note ?? "")}</span>`}</li>`; }).join("")}</ul>
 <h2>Emails sent</h2>${mail.results.length ? `<table>${mail.results.map((m) => `<tr><td>${h(m.sent_at.slice(0, 16))}</td><td>${h(m.to_addr)}<br><span class="note">${h(m.subject)}</span></td><td>${m.ok ? "sent" : `not sent <span class="note">${h(m.reason ?? "")}</span>`}</td></tr>`).join("")}</table>` : `<p class="note">No emails tried yet.</p>`}
 <h2>Agenda notice emails</h2>${inbox.results.length ? `<table>${inbox.results.map((m) => `<tr><td>${h(m.received_at.slice(0, 16))}</td><td>${h(m.from_addr)}<br><span class="note">${h(m.subject)}</span></td><td>${h(m.jurisdiction ?? "")}</td><td>${h(m.status)} <span class="note">${h(m.note)}</span></td></tr>`).join("")}</table>` : `<p class="note">None received yet.</p>`}
 ${errors.results.length ? `<h2>Recent errors</h2><ul>${errors.results.map((e) => `<li><code>${h(e.id)}</code> ${h(e.error)}</li>`).join("")}</ul>` : ""}</div>`;

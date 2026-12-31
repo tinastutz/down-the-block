@@ -120,3 +120,20 @@ CREATE TABLE IF NOT EXISTS slug_redirects (
   new_slug TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+-- Where a project stands, from a city's project list or a state exemption notice.
+CREATE TABLE IF NOT EXISTS item_status (
+  item_id TEXT PRIMARY KEY,
+  status TEXT NOT NULL,              -- in_review | approved_no_hearing | approved | hearing_scheduled | denied_or_withdrawn | under_construction | exempt_notice
+  note TEXT,
+  updated_at TEXT NOT NULL
+);
+
+-- When each city project list was last read, so it's read at most once a day.
+CREATE TABLE IF NOT EXISTS list_reads (
+  list_id TEXT PRIMARY KEY,
+  read_on TEXT,
+  content_hash TEXT,
+  baseline_done INTEGER NOT NULL DEFAULT 0,
+  note TEXT
+);
