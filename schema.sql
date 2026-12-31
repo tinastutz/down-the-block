@@ -113,3 +113,10 @@ CREATE TABLE IF NOT EXISTS email_log (
   ok INTEGER NOT NULL,
   reason TEXT
 );
+
+-- Old item URLs that moved to readable ones; old links redirect here.
+CREATE TABLE IF NOT EXISTS slug_redirects (
+  old_slug TEXT PRIMARY KEY,
+  new_slug TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);

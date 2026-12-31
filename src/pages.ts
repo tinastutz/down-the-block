@@ -64,10 +64,12 @@ function head(title: string, extra = ""): string {
 <style>${CSS}</style></head>`;
 }
 
-export function layout(env: Env, opts: { title: string; description?: string; body: string; canonical?: string; noindex?: boolean }): string {
+export function layout(env: Env, opts: { title: string; description?: string; body: string; canonical?: string; noindex?: boolean; jsonLd?: object[] }): string {
   const noindex = opts.noindex || env.SITE_LIVE !== "true";
   const extra = `${opts.description ? `<meta name="description" content="${h(opts.description)}">` : ""}
-${opts.canonical ? `<link rel="canonical" href="${h(opts.canonical)}">` : ""}${noindex ? `<meta name="robots" content="noindex">` : ""}`;
+${opts.canonical ? `<link rel="canonical" href="${h(opts.canonical)}">` : ""}${noindex ? `<meta name="robots" content="noindex">` : ""}
+<meta property="og:site_name" content="${h(env.SITE_NAME)}"><meta property="og:title" content="${h(opts.title)}">${opts.description ? `<meta property="og:description" content="${h(opts.description)}">` : ""}${opts.canonical ? `<meta property="og:url" content="${h(opts.canonical)}">` : ""}<meta name="twitter:card" content="summary">
+${(opts.jsonLd ?? []).map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, "\\u003c")}</script>`).join("")}`;
   return `${head(opts.title, extra)}<body>
 <header class="site-head"><div class="wrap"><a class="logo" href="/">${LOGO}<span>${h(env.SITE_NAME)}</span></a>
 <nav aria-label="Main"><a href="/places">Cities</a><a href="/pro">Pro</a><a href="/about">About</a></nav></div></header>
@@ -118,33 +120,72 @@ export function itemCard(it: ItemRow): string {
 ${it.summary ? `<p class="sum">${h(it.summary)}</p>` : ""}${tags(it)}</div></a>`;
 }
 
-export function itemPage(env: Env, it: ItemRow): string {
+function firstStreet(addrs: string[]): string {
+  return (addrs[0] ?? "").split(",")[0].trim();
+}
+
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return text.slice(0, max - 1).replace(/\s+\S*$/, "") + "…";
+}
+
+export function itemPage(env: Env, it: ItemRow, related: ItemRow[] = []): string {
   const docs: { name: string; url: string }[] = JSON.parse(it.documents || "[]");
   const addrs: string[] = JSON.parse(it.addresses || "[]");
   const jname = JURISDICTION_NAMES[it.jurisdiction] ?? it.jurisdiction;
+  const cityShort = jname.replace(/^City of |^Town of /, "");
   const title = it.headline || it.raw_title;
+  const street = firstStreet(addrs);
   const isCeqa = it.body.startsWith("State environmental notice");
+  const date = it.starts_at.slice(0, 10);
+  const past = date < todayPacific();
+  const when = formatMeetingTime(it.starts_at);
+  const url = `${env.SITE_URL}/item/${it.slug}`;
+  const lead = street && !title.includes(street) ? `${street}, ${cityShort}: ${title}` : `${title}, ${cityShort}`;
+  const pageTitle = clip(lead, 72);
+  const description = clip(`${isCeqa ? `Filed ${when}` : `${past ? "Heard" : "Public hearing"} ${when}`} before the ${jname} ${it.body}. ${it.summary ?? it.raw_title}`, 158);
   const links = [
     it.agenda_url ? `<a href="${h(it.agenda_url)}" rel="nofollow">Official agenda</a>` : "",
     it.meeting_url ? `<a href="${h(it.meeting_url)}" rel="nofollow">Meeting page</a>` : "",
     ...docs.filter((d) => d.url !== it.agenda_url).slice(0, 6).map((d) => `<a href="${h(d.url)}" rel="nofollow">${h(d.name)}</a>`),
   ].filter(Boolean).join("");
+  const prefill = street ? `${street}, ${cityShort}` : "";
+  const how = isCeqa
+    ? "This is a notice filed with the state under CEQA, California's environmental review law. Some projects are approved without a public hearing, so this may be the only public notice. The notice lists who to send comments to."
+    : past
+      ? `This hearing has happened. The ${h(it.body)} may have approved, denied or continued it; the meeting minutes and video on the city's site say which. Projects often come back for more hearings, and alerts will tell you if this one does.`
+      : `You can speak at the hearing or send written comments to the ${h(it.body)} before it meets. The official agenda says how and by when.`;
   const body = `<p class="crumb"><a href="/places/${h(it.jurisdiction)}">← ${h(jname)}</a></p>
 <article class="card detail">${tags(it)}
 <h1>${h(title)}</h1>
-<div class="meta">${h(jname)} · ${h(it.body)}</div>
+<div class="meta">${street ? `${h(street)} · ` : ""}${h(jname)} · ${h(it.body)}</div>
 ${it.summary ? `<p style="font-size:18px;margin:16px 0 4px">${h(it.summary)}</p><p class="ai">Summary written by AI from the public agenda.</p>` : ""}
 <div class="facts">
-<div><b>${isCeqa ? "Filed" : "Hearing"}</b>${h(formatMeetingTime(it.starts_at))}${it.location ? `<br>${h(it.location)}` : ""}</div>
+<div><b>${isCeqa ? "Filed with the state" : past ? "Heard" : "Hearing"}</b>${h(when)}${it.location ? `<br>${h(it.location)}` : ""}</div>
 ${addrs.length ? `<div><b>Location</b>${addrs.map(h).join("<br>")}</div>` : ""}
 ${it.file_number ? `<div><b>File number</b>${h(it.file_number)}</div>` : ""}
 <div><b>On the agenda as${it.agenda_number ? ` item ${h(it.agenda_number)}` : ""}</b>${h(it.raw_title)}</div>
 </div>
 ${links ? `<p class="links">${links}</p>` : ""}
-<div class="callout">${isCeqa ? "This is a notice filed with the state under CEQA, California's environmental review law. Some projects are approved without a public hearing, so this may be the only public notice." : `You can usually speak at the hearing or send written comments to the ${h(it.body)} before it meets. The official agenda says how.`}</div>
+<h2 style="font-size:20px;margin-top:22px">${isCeqa ? "About this notice" : past ? "What happens next" : "How to weigh in"}</h2>
+<p style="margin-top:4px">${how}</p>
 </article>
-<div class="section">${subscribeForm("", "Hear about projects like this near you")}</div>`;
-  return layout(env, { title: `${title} | ${jname} | ${env.SITE_NAME}`, description: it.summary ?? undefined, body, canonical: `${env.SITE_URL}/item/${it.slug}` });
+<div class="section">${subscribeForm(prefill, street ? `Get alerts for the blocks around ${street}` : `Get alerts for your block in ${cityShort}`)}</div>
+${related.length ? `<section class="section"><div class="section-head"><h2>More in ${h(cityShort)}</h2><p><a href="/places/${h(it.jurisdiction)}">See all</a></p></div><div class="grid">${related.map(itemCard).join("")}</div></section>` : ""}`;
+  const crumbs = { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
+    { "@type": "ListItem", position: 1, name: env.SITE_NAME, item: env.SITE_URL },
+    { "@type": "ListItem", position: 2, name: jname, item: `${env.SITE_URL}/places/${it.jurisdiction}` },
+    { "@type": "ListItem", position: 3, name: title, item: url },
+  ] };
+  const event = isCeqa ? null : {
+    "@context": "https://schema.org", "@type": "Event", name: `${title} (${jname} ${it.body})`, description: it.summary ?? it.raw_title,
+    startDate: it.starts_at.includes("T00:00") ? date : it.starts_at, eventStatus: "https://schema.org/EventScheduled",
+    eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode", url,
+    location: { "@type": "Place", name: it.location || `${jname} ${it.body}`, address: { "@type": "PostalAddress", addressLocality: cityShort, addressRegion: "CA", addressCountry: "US", ...(street ? { streetAddress: street } : {}) } },
+    organizer: { "@type": "GovernmentOrganization", name: `${jname} ${it.body}` },
+    isAccessibleForFree: true,
+  };
+  return layout(env, { title: `${pageTitle} | ${env.SITE_NAME}`, description, body, canonical: url, jsonLd: event ? [crumbs, event] : [crumbs] });
 }
 
 const STEPS = `<div class="steps">
@@ -171,11 +212,21 @@ ${recent.length ? `<section class="section"><div class="section-head"><h2>Recent
 
 export function placePage(env: Env, slug: string, items: ItemRow[]): string {
   const name = JURISDICTION_NAMES[slug] ?? slug;
-  const body = `<p class="crumb"><a href="/places">← All cities</a></p><h1>Land-use hearings in ${h(name)}</h1>
-<p class="lede">Planning and zoning items from ${h(name)}'s public agendas, newest first.</p>
-${items.length ? `<div class="grid">${items.map(itemCard).join("")}</div>` : `<div class="card empty">No land-use items found yet. ${h(name)} may not be covered yet; we're adding cities through January.</div>`}
-<div class="section">${subscribeForm("", `Get alerts for your address in ${name}`)}</div>`;
-  return layout(env, { title: `${name} planning and zoning hearings | ${env.SITE_NAME}`, body, canonical: `${env.SITE_URL}/places/${slug}` });
+  const short = name.replace(/^City of |^Town of /, "");
+  const today = todayPacific();
+  const upcoming = items.filter((i) => i.starts_at.slice(0, 10) >= today).reverse();
+  const past = items.filter((i) => i.starts_at.slice(0, 10) < today);
+  const list = (rows: ItemRow[]) => `<div class="grid">${rows.map(itemCard).join("")}</div>`;
+  const body = `<p class="crumb"><a href="/places">← All cities</a></p><h1>New projects and planning hearings in ${h(short)}</h1>
+<p class="lede">Housing, stores, rezonings and other land-use items from ${h(name)}'s public agendas, explained in plain English.</p>
+${subscribeForm("", `Get alerts for your address in ${short}`)}
+<section class="section"><div class="section-head"><h2>Coming up</h2></div>${upcoming.length ? list(upcoming) : `<div class="card empty">Nothing on upcoming agendas yet. New agendas are usually posted a week before each meeting.</div>`}</section>
+${past.length ? `<section class="section"><div class="section-head"><h2>Recently heard or filed</h2></div>${list(past)}</section>` : ""}`;
+  const crumbs = { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
+    { "@type": "ListItem", position: 1, name: env.SITE_NAME, item: env.SITE_URL },
+    { "@type": "ListItem", position: 2, name, item: `${env.SITE_URL}/places/${slug}` },
+  ] };
+  return layout(env, { title: `${short} planning hearings and new projects | ${env.SITE_NAME}`, description: `Upcoming planning commission and zoning hearings in ${short}, CA, with plain-English summaries of each project and free email alerts for your address.`, body, canonical: `${env.SITE_URL}/places/${slug}`, jsonLd: [crumbs] });
 }
 
 export function placesIndex(env: Env, covered: Set<string>): string {

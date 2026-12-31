@@ -176,3 +176,12 @@ describe("planning notices", () => {
     expect(isPlanningNotice("Holiday tree collection", "Put your tree at the curb")).toBe(false);
   });
 });
+
+describe("readable item addresses", () => {
+  it("leads with the street and what's proposed", async () => {
+    const { readableSlug } = await import("../src/pipeline");
+    expect(readableSlug("concord", "2027-01-13", "48 townhomes on a vacant lot", '["2350 Clayton Rd, Concord, CA"]', "PUBLIC HEARING", "legistar:concord:123:9876"))
+      .toBe("concord/2350-clayton-rd-48-townhomes-on-a-vacant-lot-2027-01-13-9876");
+    expect(readableSlug("orinda", "2026-12-01", null, null, "Design Review DR-25-14", "x:5.a")).toBe("orinda/design-review-dr-25-14-2026-12-01-5a");
+  });
+});

@@ -34,6 +34,40 @@ export function itemSlug(jurisdiction: string, date: string, title: string, id: 
   return `${jurisdiction}/${date}-${slugify(title, 60)}-${short}`;
 }
 
+/** A search-friendly URL from what the item is and where, e.g. concord/2350-clayton-rd-48-townhomes-2027-01-13-a1b2c3. */
+export function readableSlug(jurisdiction: string, date: string, headline: string | null, addressesJson: string | null, rawTitle: string, id: string): string {
+  let street = "";
+  try { street = String((JSON.parse(addressesJson || "[]") as string[])[0] ?? "").split(",")[0]; } catch { /* keep empty */ }
+  const what = slugify(headline || rawTitle, 50);
+  const where = slugify(street, 30);
+  const text = where && !what.startsWith(where) ? `${where}-${what}` : what;
+  const short = id.split(":").pop()!.replace(/[^a-z0-9]/gi, "").slice(-6).toLowerCase() || "x";
+  return `${jurisdiction}/${slugify(text, 70)}-${date}-${short}`;
+}
+
+/** Gives summarized items readable URLs, and keeps the old URL as a redirect. Runs before alerts go out. */
+export async function readableSlugs(env: Env, log?: RunLog): Promise<number> {
+  const rows = await env.DB.prepare(
+    `SELECT i.id, i.slug, i.headline, i.addresses, i.raw_title, m.jurisdiction, m.starts_at FROM items i JOIN meetings m ON m.id = i.meeting_id
+     WHERE i.is_land_use = 1 AND i.summarized_at IS NOT NULL LIMIT 2000`,
+  ).all<{ id: string; slug: string; headline: string | null; addresses: string | null; raw_title: string; jurisdiction: string; starts_at: string }>();
+  let n = 0;
+  for (const r of rows.results) {
+    const next = readableSlug(r.jurisdiction, r.starts_at.slice(0, 10), r.headline, r.addresses, r.raw_title, r.id);
+    if (next === r.slug) continue;
+    try {
+      await env.DB.batch([
+        env.DB.prepare("UPDATE items SET slug = ? WHERE id = ?").bind(next, r.id),
+        env.DB.prepare("INSERT OR REPLACE INTO slug_redirects (old_slug, new_slug, created_at) VALUES (?, ?, ?)").bind(r.slug, next, nowIso()),
+        env.DB.prepare("UPDATE slug_redirects SET new_slug = ? WHERE new_slug = ?").bind(next, r.slug),
+      ]);
+      n++;
+    } catch { /* another item already has that URL; keep the old one */ }
+  }
+  if (n && log) log.add(`gave ${n} item(s) readable page addresses`);
+  return n;
+}
+
 /** Store meetings and items; returns the number of new items. */
 async function store(env: Env, src: SourceConfig, meetings: CollectedMeeting[]): Promise<number> {
   let added = 0;
@@ -301,6 +335,7 @@ export async function runCollection(env: Env, only?: string, analyzeLimit = MAX_
   const id = await startRun(env, "collect");
   await collectAll(env, log, only);
   await analyzePending(env, log, analyzeLimit);
+  await readableSlugs(env, log);
   await sendAlerts(env, log);
   await finishRun(env, id, log);
   return log.lines;

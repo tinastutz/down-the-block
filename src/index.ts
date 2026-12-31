@@ -146,9 +146,9 @@ ${errors.results.length ? `<h2>Recent errors</h2><ul>${errors.results.map((e) =>
 }
 
 async function sitemap(env: Env): Promise<Response> {
-  const rows = await env.DB.prepare("SELECT slug FROM items WHERE is_land_use = 1 ORDER BY first_seen DESC LIMIT 5000").all<{ slug: string }>();
-  const urls = [env.SITE_URL, `${env.SITE_URL}/places`, `${env.SITE_URL}/pro`, ...Object.keys(JURISDICTION_NAMES).map((j) => `${env.SITE_URL}/places/${j}`), ...rows.results.map((r) => `${env.SITE_URL}/item/${r.slug}`)];
-  return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${h(u)}</loc></url>`).join("")}</urlset>`, { headers: { "content-type": "application/xml" } });
+  const rows = await env.DB.prepare("SELECT slug, summarized_at FROM items WHERE is_land_use = 1 AND summarized_at IS NOT NULL ORDER BY first_seen DESC LIMIT 5000").all<{ slug: string; summarized_at: string }>();
+  const urls: [string, string?][] = [[env.SITE_URL], [`${env.SITE_URL}/places`], [`${env.SITE_URL}/pro`], ...Object.keys(JURISDICTION_NAMES).map((j): [string] => [`${env.SITE_URL}/places/${j}`]), ...rows.results.map((r): [string, string] => [`${env.SITE_URL}/item/${r.slug}`, r.summarized_at.slice(0, 10)])];
+  return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map(([u, d]) => `<url><loc>${h(u)}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("")}</urlset>`, { headers: { "content-type": "application/xml" } });
 }
 
 export default {
@@ -196,7 +196,13 @@ export default {
     if (path.startsWith("/item/")) {
       const slug = decodeURIComponent(path.slice(6));
       const it = await env.DB.prepare(`${ITEM_SELECT} WHERE i.slug = ? AND i.is_land_use = 1`).bind(slug).first<ItemRow>();
-      return it ? html(itemPage(env, it)) : html(message(env, "Not found", "We couldn't find that item."), 404);
+      if (!it) {
+        const moved = await env.DB.prepare("SELECT new_slug FROM slug_redirects WHERE old_slug = ?").bind(slug).first<{ new_slug: string }>();
+        if (moved) return new Response(null, { status: 301, headers: { location: `/item/${moved.new_slug}` } });
+        return html(message(env, "Not found", "We couldn't find that item."), 404);
+      }
+      const related = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.jurisdiction = ? AND i.slug != ? ORDER BY ABS(julianday(m.starts_at) - julianday(?)) LIMIT 4`).bind(it.jurisdiction, it.slug, it.starts_at).all<ItemRow>();
+      return html(itemPage(env, it, related.results));
     }
     if (path === "/places") return html(placesIndex(env, new Set(SOURCES.filter((s) => s.enabled).map((s) => s.jurisdiction))));
     if (path.startsWith("/places/")) {
