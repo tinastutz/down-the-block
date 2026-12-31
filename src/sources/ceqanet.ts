@@ -27,9 +27,12 @@ export function isContraCosta(text: string): boolean {
   return m ? /contra costa/i.test(m[1]) : /contra costa county/i.test(text);
 }
 
+/** The value after a label that starts its own line, e.g. "Lead Agency" then "City of Richmond". Ignores the label inside running sentences. */
 export function field(text: string, label: string): string | undefined {
-  const m = text.match(new RegExp(`${label}\\s*\\n?\\s*([^\\n]{1,300})`, "i"));
-  return m?.[1].trim();
+  const m = text.match(new RegExp(`(?:^|\\n)\\s*${label}\\s*:?\\s*\\n?\\s*([^\\n]{1,300})`, "i"));
+  const v = m?.[1].trim();
+  if (!v || v.length > 150 || /contact information|listed above|accessibility/i.test(v)) return undefined;
+  return v;
 }
 
 export interface CeqaNotice {

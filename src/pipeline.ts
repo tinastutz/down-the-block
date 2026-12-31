@@ -1,8 +1,10 @@
+import { coveredCities, VISIBLE } from "./coverage";
 import { runProjectLists } from "./projectLists";
 import { geocode } from "./geocode";
 import { emailLayout, emailsEnabled, sendEmail } from "./email";
-import { collectCeqanet, htmlToText } from "./sources/ceqanet";
+import { collectCeqanet, field, htmlToText } from "./sources/ceqanet";
 import { collectors, JURISDICTION_NAMES, SOURCES } from "./sources/registry";
+import { unsupportedClaims } from "./summarize";
 import { analyzeAgenda, analyzeItem, type AgendaSource, worthAnalyzing, type AgendaAnalysis, type ItemAnalysis } from "./summarize";
 import type { CollectedMeeting, Env, SourceConfig } from "./types";
 import { escapeHtml, formatMeetingTime, milesBetween, nowIso, slugify } from "./util";
@@ -67,6 +69,99 @@ export async function readableSlugs(env: Env, log?: RunLog): Promise<number> {
   }
   if (n && log) log.add(`gave ${n} item(s) readable page addresses`);
   return n;
+}
+
+async function runOnce(env: Env, key: string, fn: () => Promise<void>) {
+  if (await env.DB.prepare("SELECT 1 FROM once_done WHERE key = ?").bind(key).first()) return;
+  await fn();
+  await env.DB.prepare("INSERT OR IGNORE INTO once_done (key, done_at) VALUES (?, ?)").bind(key, nowIso()).run();
+}
+
+/** Fixes from the Dec 31 independent accuracy review. Runs once. */
+async function accuracyFixes(env: Env, log: RunLog) {
+  const now = nowIso();
+  // Two Danville summaries that misstated the number or kind of homes, corrected by hand from the town's page.
+  await env.DB.prepare("UPDATE items SET headline = ?, summary = ?, units = 68, review = 'corrected by hand' WHERE id = 'list:danville:222-west-el-pintado'")
+    .bind("Community Presbyterian Church expansion with 68 homes approved",
+      "The church's plan adds a new youth and ministry building and 68 homes: 49 three-story townhomes with 19 ADUs (small second units) built into them. The Planning Commission approved it on May 26, 2026, and the Town Council denied an appeal on July 21, 2026.").run();
+  await env.DB.prepare("UPDATE items SET headline = ?, summary = ?, units = 70, review = 'corrected by hand' WHERE id = 'list:danville:315-diablo-road'")
+    .bind("70 homes proposed at 315 and 319 Diablo Road (Grand Oak Estates)",
+      "The plan is 70 three-story units, 57 townhomes and 13 ADUs (small second units), on a 2.28-acre site now used as offices. A formal application was filed on November 12, 2026, and the town is reviewing it.").run();
+  // Citywide plans that were pinned to City Hall.
+  await env.DB.prepare("UPDATE items SET citywide = 1, addresses = '[]', lat = NULL, lon = NULL, geocode_match = NULL WHERE addresses LIKE '%Civic Center%' AND project_type IN ('policy', 'rezoning_or_plan')").run();
+  // State notices: replace the scraped text after the document type with the lead agency, and summarize again with the new rules.
+  const ceqa = await env.DB.prepare("SELECT m.id, i.raw_text FROM meetings m JOIN items i ON i.meeting_id = m.id WHERE m.source = 'ceqanet'").all<{ id: string; raw_text: string | null }>();
+  for (const r of ceqa.results) {
+    const text = r.raw_text ?? "";
+    await env.DB.prepare("UPDATE meetings SET body = ? WHERE id = ?").bind(ceqaBody(field(text, "Document Type"), field(text, "Lead Agency") ?? field(text, "Public Agency")), r.id).run();
+  }
+  await env.DB.prepare("UPDATE items SET status = 'new' WHERE meeting_id LIKE 'ceqanet:%' AND COALESCE(review, '') NOT LIKE 'corrected%'").run();
+  // City lists: read again with the new rules (keeps the hand corrections).
+  await env.DB.prepare("UPDATE list_reads SET content_hash = '', read_on = ''").run();
+  log.add(`accuracy fixes applied: ${ceqa.results.length} state notices queued to summarize again, city lists queued to read again`);
+  void now;
+}
+
+const STOP = new Set("the a an of and for at on in to project projects phase new single family home homes residence residential addition additions conditional use permit design review application preliminary sb330 sb 330 development major minor tentative map subdivision sfr adu".split(" "));
+
+function nameKey(title: string): string {
+  return (title.toLowerCase().match(/[a-z]{3,}/g) ?? []).filter((w) => !STOP.has(w)).slice(0, 2).join(" ");
+}
+
+function apnKeys(json: string | null): string[] {
+  try { return (JSON.parse(json || "[]") as string[]).map((a) => a.replace(/\D/g, "").slice(0, 9)).filter((a) => a.length >= 8); } catch { return []; }
+}
+
+/** Hides state notices from cities we don't cover, folds duplicates of one project together, and places list projects on the map. */
+export async function tidyItems(env: Env, log: RunLog) {
+  const covered = await coveredCities(env);
+  if (covered.length) {
+    const r = await env.DB.prepare(
+      `UPDATE items SET review = 'hidden: city not covered' WHERE COALESCE(review, '') NOT LIKE 'hidden%' AND meeting_id IN
+         (SELECT id FROM meetings WHERE source = 'ceqanet' AND jurisdiction NOT IN (${covered.map(() => "?").join(",")}))`,
+    ).bind(...covered).run();
+    if (r.meta.changes) log.add(`hid ${r.meta.changes} state notice(s) from cities we don't cover`);
+  }
+  // Duplicates: same city, and the same parcel, or the same project name at the same (or no) address.
+  const rows = await env.DB.prepare(
+    `SELECT i.id, i.raw_title, i.apns, i.addresses, i.significance, i.first_seen, m.jurisdiction, m.source, m.starts_at FROM items i JOIN meetings m ON m.id = i.meeting_id
+      WHERE i.is_land_use = 1 AND COALESCE(i.review, '') NOT LIKE 'hidden%' AND COALESCE(i.review, '') NOT LIKE 'duplicate%'`,
+  ).all<{ id: string; raw_title: string; apns: string | null; addresses: string | null; significance: number | null; first_seen: string; jurisdiction: string; source: string; starts_at: string }>();
+  const rank = (x: (typeof rows.results)[number]) => [(x.significance ?? 0), x.source === "ceqanet" ? 1 : 0, x.starts_at];
+  const better = (a: (typeof rows.results)[number], b: (typeof rows.results)[number]) => { const ra = rank(a), rb = rank(b); for (let i = 0; i < 3; i++) { if (ra[i] !== rb[i]) return ra[i] > rb[i]; } return a.id < b.id; };
+  const street = (j: string | null) => { try { return ((JSON.parse(j || "[]") as string[])[0] ?? "").toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/^\d+[a-z]?\s+/, "").trim(); } catch { return ""; } };
+  const hidden = new Set<string>();
+  let n = 0;
+  for (const a of rows.results) {
+    for (const b of rows.results) {
+      if (a.id >= b.id || a.jurisdiction !== b.jurisdiction || hidden.has(a.id) || hidden.has(b.id)) continue;
+      const sameApn = apnKeys(a.apns).some((k) => apnKeys(b.apns).includes(k));
+      const ka = nameKey(a.raw_title), kb = nameKey(b.raw_title);
+      const sa = street(a.addresses), sb = street(b.addresses);
+      const sameName = ka.includes(" ") && ka === kb && (!sa || !sb || sa === sb);
+      if (!sameApn && !sameName) continue;
+      const [keep, drop] = better(a, b) ? [a, b] : [b, a];
+      hidden.add(drop.id);
+      await env.DB.prepare("UPDATE items SET review = ? WHERE id = ?").bind(`duplicate of ${keep.id}`, drop.id).run();
+      n++;
+    }
+  }
+  if (n) log.add(`folded ${n} duplicate item(s) into one page each`);
+  // Place list projects that were stored without a location, a few per run.
+  const unplaced = await env.DB.prepare(
+    `SELECT i.id, i.addresses, m.jurisdiction FROM items i JOIN meetings m ON m.id = i.meeting_id
+      WHERE ${"i.is_land_use = 1"} AND i.lat IS NULL AND i.geocode_match IS NULL AND COALESCE(i.citywide, 0) = 0 AND i.addresses != '[]' LIMIT 15`,
+  ).all<{ id: string; addresses: string; jurisdiction: string }>();
+  let placed = 0;
+  for (const u of unplaced.results) {
+    let hit: Awaited<ReturnType<typeof geocode>> = null;
+    try {
+      for (const addr of JSON.parse(u.addresses || "[]") as string[]) { hit = await geocode(addr, cityFor(u.jurisdiction)); if (hit) break; }
+    } catch (e) { log.add(`map placement paused: ${(e as Error).message.slice(0, 120)}`); break; }
+    await env.DB.prepare("UPDATE items SET lat = ?, lon = ?, geocode_match = ? WHERE id = ?").bind(hit?.lat ?? null, hit?.lon ?? null, hit?.matched ?? "not found", u.id).run();
+    if (hit) placed++;
+  }
+  if (unplaced.results.length) log.add(`placed ${placed} of ${unplaced.results.length} project(s) on the map`);
 }
 
 /** Store meetings and items; returns the number of new items. */
@@ -138,7 +233,7 @@ async function storeCeqa(env: Env, notices: Awaited<ReturnType<typeof collectCeq
     await env.DB.prepare(
       `INSERT OR IGNORE INTO meetings (id, source, jurisdiction, body, starts_at, location, agenda_url, meeting_url, first_seen, last_seen)
        VALUES (?, 'ceqanet', ?, ?, ?, NULL, NULL, ?, ?, ?)`,
-    ).bind(meetingId, jurisdiction, `State environmental notice${n.docType ? ` (${n.docType})` : ""}${n.agency ? `, ${n.agency}` : ""}`, `${date}T00:00:00`, n.url, now, now).run();
+    ).bind(meetingId, jurisdiction, ceqaBody(n.docType, n.agency), `${date}T00:00:00`, n.url, now, now).run();
     const id = `ceqanet:${n.url.replace(/^.*ceqanet\.lci\.ca\.gov\//, "")}`;
     await env.DB.prepare(
       `INSERT OR IGNORE INTO items (id, meeting_id, slug, file_number, raw_title, raw_text, documents, status, first_seen)
@@ -151,6 +246,10 @@ async function storeCeqa(env: Env, notices: Awaited<ReturnType<typeof collectCeq
   }
 }
 
+export function ceqaBody(docType?: string, agency?: string): string {
+  return `State environmental notice${docType ? ` (${docType})` : ""}${agency ? `, filed by ${agency}` : ""}`;
+}
+
 export function jurisdictionFromCity(city?: string): string {
   if (!city) return "contra-costa-county";
   const c = city.toLowerCase();
@@ -160,18 +259,26 @@ export function jurisdictionFromCity(city?: string): string {
   return "contra-costa-county";
 }
 
-export async function saveAnalysis(env: Env, itemId: string, a: ItemAnalysis, city: string | undefined, geocodeIt = true) {
+export async function saveAnalysis(env: Env, itemId: string, a: ItemAnalysis, city: string | undefined, geocodeIt = true, sourceText?: string) {
   let lat: number | null = null, lon: number | null = null, match: string | null = null;
+  const addresses = a.citywide ? [] : a.addresses;
   if (a.is_land_use && geocodeIt) {
-    for (const addr of a.addresses) {
+    for (const addr of addresses) {
       const g = await geocode(addr, city);
       if (g) { lat = g.lat; lon = g.lon; match = g.matched; break; }
     }
+    if (!lat && addresses.length) match = "not found";
   }
+  // Hold back anything whose headline or summary names something the source never mentions.
+  const unsupported = a.is_land_use && sourceText && sourceText.length > 80 ? unsupportedClaims(`${a.headline}. ${a.summary}`, sourceText) : [];
   await env.DB.prepare(
     `UPDATE items SET status = 'summarized', is_land_use = ?, headline = ?, summary = ?, project_type = ?, units = ?, significance = ?,
-       addresses = ?, apns = ?, lat = ?, lon = ?, geocode_match = ?, model = ?, summarized_at = ?, error = NULL WHERE id = ?`,
-  ).bind(a.is_land_use ? 1 : 0, a.headline, a.summary, a.project_type, a.units, a.significance, JSON.stringify(a.addresses), JSON.stringify(a.apns), lat, lon, match, env.SUMMARY_MODEL, nowIso(), itemId).run();
+       addresses = ?, apns = ?, lat = CASE WHEN ? THEN ? ELSE lat END, lon = CASE WHEN ? THEN ? ELSE lon END, geocode_match = CASE WHEN ? THEN ? ELSE geocode_match END,
+       model = ?, summarized_at = ?, error = NULL, citywide = ?,
+       review = CASE WHEN ? != '' THEN ? WHEN review LIKE 'flagged%' THEN NULL ELSE review END WHERE id = ?`,
+  ).bind(a.is_land_use ? 1 : 0, a.headline, a.summary, a.project_type, a.units, a.significance, JSON.stringify(addresses), JSON.stringify(a.apns),
+    geocodeIt ? 1 : 0, lat, geocodeIt ? 1 : 0, lon, geocodeIt ? 1 : 0, match,
+    env.SUMMARY_MODEL, nowIso(), a.citywide ? 1 : 0, unsupported.join(", "), `flagged: not in the source: ${unsupported.join(", ")}`, itemId).run();
 }
 
 /** Stores each land-use item that the model found in one agenda; returns how many. */
@@ -188,10 +295,10 @@ export async function saveAgendaItems(
     if (!a.is_land_use) continue;
     const childId = `${meetingId}:pdf:${a.agenda_number || i}`;
     await env.DB.prepare(
-      `INSERT OR IGNORE INTO items (id, meeting_id, slug, agenda_number, raw_title, documents, status, first_seen)
-       VALUES (?, ?, ?, ?, ?, ?, 'new', ?)`,
-    ).bind(childId, meetingId, itemSlug(jurisdiction, startsAt.slice(0, 10), a.title, childId), a.agenda_number || null, a.title, JSON.stringify(documents), nowIso()).run();
-    await saveAnalysis(env, childId, a, cityFor(jurisdiction));
+      `INSERT OR IGNORE INTO items (id, meeting_id, slug, agenda_number, raw_title, raw_text, documents, status, first_seen)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?)`,
+    ).bind(childId, meetingId, itemSlug(jurisdiction, startsAt.slice(0, 10), a.title, childId), a.agenda_number || null, a.title, a.source_excerpt || null, JSON.stringify(documents), nowIso()).run();
+    await saveAnalysis(env, childId, a, cityFor(jurisdiction), true, `${a.title}\n${a.source_excerpt}`);
     n++;
   }
   return n;
@@ -233,6 +340,7 @@ export async function analyzePending(env: Env, log: RunLog, limit = MAX_ANALYSES
       WHERE i.status IN ('new', 'pdf_agenda') ORDER BY m.starts_at LIMIT ?`,
   ).bind(limit).all<{ id: string; raw_title: string; raw_text: string | null; documents: string; status: string; meeting_id: string; body: string; starts_at: string; jurisdiction: string; agenda_url: string | null }>();
 
+  const covered = await coveredCities(env);
   for (const r of rows.results) {
     const jname = JURISDICTION_NAMES[r.jurisdiction] ?? r.jurisdiction;
     try {
@@ -245,14 +353,18 @@ export async function analyzePending(env: Env, log: RunLog, limit = MAX_ANALYSES
         log.add(`${r.id}: read agenda PDF, ${n} land-use items`);
         continue;
       }
+      if (r.meeting_id.startsWith("ceqanet:") && !covered.includes(r.jurisdiction)) {
+        await env.DB.prepare("UPDATE items SET status = 'skipped', review = 'hidden: city not covered' WHERE id = ?").bind(r.id).run();
+        continue;
+      }
       const docs = JSON.parse(r.documents || "[]");
       const ctx = { jurisdiction: jname, body: r.body, meetingDate: r.starts_at.slice(0, 10), title: r.raw_title, text: r.raw_text ?? undefined, documents: docs };
-      let { analysis } = await analyzeItem(env, ctx, false);
+      let { analysis, usedDocument } = await analyzeItem(env, ctx, false);
       // Land use but no address in the agenda text: read the staff report once.
-      if (analysis.is_land_use && analysis.addresses.length === 0 && docs.length > 0) {
-        ({ analysis } = await analyzeItem(env, ctx, true));
+      if (analysis.is_land_use && analysis.addresses.length === 0 && docs.length > 0 && !r.meeting_id.startsWith("ceqanet:")) {
+        ({ analysis, usedDocument } = await analyzeItem(env, ctx, true));
       }
-      await saveAnalysis(env, r.id, analysis, cityFor(r.jurisdiction));
+      await saveAnalysis(env, r.id, analysis, cityFor(r.jurisdiction), true, usedDocument ? undefined : `${r.raw_title}\n${r.raw_text ?? ""}`);
       log.add(`${r.id}: ${analysis.is_land_use ? `land use, ${analysis.addresses.length} address(es)` : "not land use"}`);
     } catch (e) {
       await env.DB.prepare("UPDATE items SET status = 'error', error = ? WHERE id = ?").bind((e as Error).message.slice(0, 500), r.id).run();
@@ -267,7 +379,7 @@ export async function sendAlerts(env: Env, log: RunLog) {
   const items = await env.DB.prepare(
     `SELECT m.source, i.id, i.slug, i.headline, i.summary, i.lat, i.lon, m.starts_at, m.body, m.jurisdiction
        FROM items i JOIN meetings m ON m.id = i.meeting_id
-      WHERE i.is_land_use = 1 AND i.lat IS NOT NULL AND i.alerted_at IS NULL
+      WHERE ${VISIBLE} AND i.lat IS NOT NULL AND i.alerted_at IS NULL
         AND (m.starts_at >= ? OR ((m.source = 'ceqanet' OR m.source LIKE 'list:%') AND i.first_seen >= ? AND m.starts_at >= ?))`,
   ).bind(new Date().toISOString().slice(0, 10), new Date(Date.now() - 14 * 86400000).toISOString(), new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10)).all<AlertRow>();
   if (items.results.length === 0) return;
@@ -314,7 +426,7 @@ export async function sendWeeklyDigest(env: Env, log: RunLog) {
   const nextWeek = new Date(Date.now() + 9 * 86400000).toISOString().slice(0, 10);
   const top = await env.DB.prepare(
     `SELECT i.slug, i.headline, i.summary, m.starts_at, m.body, m.jurisdiction FROM items i JOIN meetings m ON m.id = i.meeting_id
-      WHERE i.is_land_use = 1 AND m.starts_at >= ? AND m.starts_at < ? ORDER BY i.significance DESC, m.starts_at LIMIT 8`,
+      WHERE ${VISIBLE} AND m.starts_at >= ? AND m.starts_at < ? ORDER BY i.significance DESC, m.starts_at LIMIT 8`,
   ).bind(today, nextWeek).all<{ slug: string; headline: string; summary: string; starts_at: string; body: string; jurisdiction: string }>();
   if (top.results.length === 0) { log.add("digest: nothing this week"); return; }
   const subs = await env.DB.prepare(
@@ -344,7 +456,9 @@ export async function runCollection(env: Env, only?: string, analyzeLimit = MAX_
   await collectAll(env, log, only);
   // One city project list per run at most; big lists are too heavy to read alongside everything else.
   if (!only && withLists) await runProjectLists(env, log, 1);
+  await runOnce(env, "accuracy-fixes-2026-12-31", () => accuracyFixes(env, log));
   await analyzePending(env, log, analyzeLimit);
+  try { await tidyItems(env, log); } catch (e) { log.add(`tidy step failed: ${(e as Error).message.slice(0, 200)}`); }
   await readableSlugs(env, log);
   await sendAlerts(env, log);
   await finishRun(env, id, log);

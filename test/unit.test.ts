@@ -185,3 +185,18 @@ describe("readable item addresses", () => {
     expect(readableSlug("orinda", "2026-12-01", null, null, "Design Review DR-25-14", "x:5.a")).toBe("orinda/design-review-dr-25-14-2026-12-01-5a");
   });
 });
+
+describe("accuracy guards", () => {
+  it("reads the lead agency line, not the sentence that mentions it", async () => {
+    const { field } = await import("../src/sources/ceqanet");
+    const t = "Please contact the Lead Agency at the contact information listed above.\nLead Agency\nCity of Richmond\nDocument Type\nNOE - Notice of Exemption";
+    expect(field(t, "Lead Agency")).toBe("City of Richmond");
+    expect(field("Questions? Reach the Lead Agency at the contact information listed above for Accessibility Site help", "Lead Agency")).toBeUndefined();
+  });
+  it("flags names and numbers the source never mentions", async () => {
+    const { unsupportedClaims } = await import("../src/summarize");
+    const src = "Conversion of a church hall at 360 Central Ave into a school for 120 students. Notice of Exemption.";
+    expect(unsupportedClaims("A church hall at 360 Central Ave becomes a school for 120 students.", src)).toEqual([]);
+    expect(unsupportedClaims("Pittsburg First church converts its hall at 360 Central Ave for 150 students.", src)).toEqual(expect.arrayContaining(["150", "Pittsburg", "First"]));
+  });
+});

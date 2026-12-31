@@ -3,6 +3,7 @@ import { emailLayout, emailsEnabled, sendEmail } from "./email";
 import { geocode } from "./geocode";
 import { handleEmail } from "./inbound";
 import { aboutPage, comingSoonPage, homePage, itemPage, message, placePage, placesIndex, privacyPage, proPage, type ItemRow } from "./pages";
+import { coveredCities, VISIBLE } from "./coverage";
 import { PROJECT_LISTS, runProjectLists } from "./projectLists";
 import { backfillDone, runBackfill, runCollection, runDigest } from "./pipeline";
 import { JURISDICTION_NAMES, NOTICE_CITIES, SOURCES } from "./sources/registry";
@@ -10,7 +11,8 @@ import type { Env } from "./types";
 import { escapeHtml as h, nowIso, randomToken } from "./util";
 
 const ITEM_SELECT = `SELECT i.slug, i.headline, i.summary, i.raw_title, i.project_type, i.units, i.addresses, i.file_number, i.agenda_number, i.documents,
-  m.starts_at, m.body, m.jurisdiction, m.location, m.agenda_url, m.meeting_url, st.status AS list_status, st.note AS list_note
+  m.starts_at, m.body, m.jurisdiction, m.location, m.agenda_url, m.meeting_url, st.status AS list_status, st.note AS list_note,
+  st.event_date AS event_date, st.list_date AS list_date, i.citywide
   FROM items i JOIN meetings m ON m.id = i.meeting_id LEFT JOIN item_status st ON st.item_id = i.id`;
 
 function html(body: string, status = 200, extra: Record<string, string> = {}): Response {
@@ -143,10 +145,11 @@ async function adminPage(env: Env): Promise<Response> {
   const wl = await q<{ n: number }>("SELECT COUNT(*) AS n FROM waitlist");
   const early = await q<{ n: number }>("SELECT COUNT(*) AS n FROM early_signups");
   const items = await env.DB.prepare("SELECT status, COUNT(*) AS n FROM items GROUP BY status").all<{ status: string; n: number }>();
-  const lu = await q<{ n: number; located: number; reviewed: number; ok: number }>("SELECT COUNT(*) AS n, SUM(lat IS NOT NULL) AS located, SUM(review IS NOT NULL) AS reviewed, SUM(review = 'ok') AS ok FROM items WHERE is_land_use = 1");
+  const lu = await q<{ n: number; located: number; reviewed: number; ok: number }>("SELECT COUNT(*) AS n, SUM(lat IS NOT NULL) AS located, SUM(review IS NOT NULL AND review NOT LIKE 'flagged%') AS reviewed, SUM(review = 'ok') AS ok FROM items WHERE is_land_use = 1 AND COALESCE(review, '') NOT LIKE 'hidden%' AND COALESCE(review, '') NOT LIKE 'duplicate%'");
   const run = await env.DB.prepare("SELECT kind, started_at, finished_at, log FROM runs ORDER BY id DESC LIMIT 1").first<{ kind: string; started_at: string; finished_at: string | null; log: string | null }>();
   const recent = await env.DB.prepare(`SELECT i.id, i.headline, i.raw_title, i.addresses, i.geocode_match, i.review, m.starts_at, m.jurisdiction, m.agenda_url
-    FROM items i JOIN meetings m ON m.id = i.meeting_id WHERE i.is_land_use = 1 ORDER BY i.review IS NOT NULL, m.starts_at LIMIT 40`).all<{ id: string; headline: string; raw_title: string; addresses: string; geocode_match: string | null; review: string | null; starts_at: string; jurisdiction: string; agenda_url: string | null }>();
+    FROM items i JOIN meetings m ON m.id = i.meeting_id WHERE i.is_land_use = 1 AND COALESCE(i.review, '') NOT LIKE 'hidden%' AND COALESCE(i.review, '') NOT LIKE 'duplicate%'
+    ORDER BY COALESCE(i.review, '') LIKE 'flagged%' DESC, i.review IS NOT NULL, m.starts_at LIMIT 40`).all<{ id: string; headline: string; raw_title: string; addresses: string; geocode_match: string | null; review: string | null; starts_at: string; jurisdiction: string; agenda_url: string | null }>();
   const errors = await env.DB.prepare("SELECT id, error FROM items WHERE status = 'error' ORDER BY first_seen DESC LIMIT 10").all<{ id: string; error: string }>();
   const mail = await env.DB.prepare("SELECT sent_at, to_addr, subject, ok, reason FROM email_log ORDER BY id DESC LIMIT 10").all<{ sent_at: string; to_addr: string; subject: string; ok: number; reason: string | null }>();
   const inbox = await env.DB.prepare("SELECT received_at, from_addr, subject, jurisdiction, status, note FROM inbox ORDER BY id DESC LIMIT 15").all<{ received_at: string; from_addr: string; subject: string; jurisdiction: string | null; status: string; note: string }>();
@@ -168,7 +171,7 @@ async function adminPage(env: Env): Promise<Response> {
 <p class="note">Last run: ${run ? `${h(run.kind)} ${h(run.started_at)}` : "never"}</p><pre style="white-space:pre-wrap;font-size:12px">${h(run?.log ?? "")}</pre></div>
 <div class="card"><h2>Check accuracy</h2><p class="note">Open the official agenda and mark each item. Unchecked items are first.</p><table>
 ${recent.results.map((r) => `<tr><td>${h(r.starts_at.slice(0, 10))}<br>${h(JURISDICTION_NAMES[r.jurisdiction] ?? r.jurisdiction)}</td><td><b>${h(r.headline)}</b><br><span class="note">${h(r.raw_title.slice(0, 200))}</span><br>Address: ${h(JSON.parse(r.addresses || "[]").join("; ") || "none")} → ${h(r.geocode_match ?? "not placed")}
-${r.agenda_url ? `<br><a href="${h(r.agenda_url)}">agenda</a>` : ""}</td><td>${r.review ? h(r.review) : reviewForm(r.id)}</td></tr>`).join("")}</table></div>
+${r.agenda_url ? `<br><a href="${h(r.agenda_url)}">agenda</a>` : ""}</td><td>${r.review && !r.review.startsWith("flagged") ? h(r.review) : `${r.review ? `<span class="note">Hidden until checked. ${h(r.review)}</span><br>` : ""}${reviewForm(r.id)}`}</td></tr>`).join("")}</table></div>
 <div class="card"><h2>Sources</h2><ul>${SOURCES.map((s) => `<li>${h(s.jurisdictionName)}: ${h(s.kind)} ${s.enabled ? "" : "(off)"} ${s.note ? `<span class="note">${h(s.note)}</span>` : ""}</li>`).join("")}</ul>
 <h2>City project lists</h2><ul>${PROJECT_LISTS.map((l) => { const r = lists.results.find((x) => x.list_id === l.id); const n = listCounts.results.find((x) => x.source === l.id)?.n ?? 0; return `<li>${h(l.city)}: ${l.enabled ? `${n} project(s) stored · ${r?.read_on ? `last read ${h(r.read_on)}` : "not read yet"}${r?.note ? ` <span class="note">last error: ${h(r.note)}</span>` : ""}` : `off <span class="note">${h(l.note ?? "")}</span>`}</li>`; }).join("")}</ul>
 <h2>Where signups came from</h2>${sources.results.length ? `<table>${sources.results.map((r) => `<tr><td>${h(r.src)}</td><td>${r.n} signed up</td><td>${r.confirmed} confirmed</td></tr>`).join("")}</table>` : `<p class="note">No signups yet.</p>`}
@@ -179,16 +182,8 @@ ${errors.results.length ? `<h2>Recent errors</h2><ul>${errors.results.map((e) =>
   return html(`<!doctype html><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard</title><style>body{font-family:sans-serif;max-width:960px;margin:0 auto;padding:16px;background:#f6f5f1}.card{background:#fff;border-radius:10px;padding:14px;margin:12px 0}.note{color:#6b7280;font-size:13px}td{border-bottom:1px solid #eee;padding:6px;vertical-align:top;font-size:14px}</style>${body}`);
 }
 
-/** Cities we actually cover: agendas read in the last four months, or notice emails coming in. County-wide state notices don't count. */
-async function coveredCities(env: Env): Promise<string[]> {
-  const since = new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10);
-  const rows = await env.DB.prepare("SELECT DISTINCT jurisdiction FROM meetings WHERE source != 'ceqanet' AND starts_at >= ?").bind(since).all<{ jurisdiction: string }>();
-  const set = new Set([...rows.results.map((r) => r.jurisdiction), ...NOTICE_CITIES]);
-  return Object.entries(JURISDICTION_NAMES).filter(([slug]) => set.has(slug)).sort((a, b) => a[1].replace(/^City of |^Town of /, "").localeCompare(b[1].replace(/^City of |^Town of /, ""))).map(([slug]) => slug);
-}
-
 async function sitemap(env: Env): Promise<Response> {
-  const rows = await env.DB.prepare("SELECT slug, summarized_at FROM items WHERE is_land_use = 1 AND summarized_at IS NOT NULL ORDER BY first_seen DESC LIMIT 5000").all<{ slug: string; summarized_at: string }>();
+  const rows = await env.DB.prepare(`SELECT i.slug, i.summarized_at FROM items i WHERE ${VISIBLE} AND i.summarized_at IS NOT NULL ORDER BY i.first_seen DESC LIMIT 5000`).all<{ slug: string; summarized_at: string }>();
   const urls: [string, string?][] = [[env.SITE_URL], [`${env.SITE_URL}/places`], [`${env.SITE_URL}/pro`], ...(await coveredCities(env)).map((j): [string] => [`${env.SITE_URL}/places/${j}`]), ...rows.results.map((r): [string, string] => [`${env.SITE_URL}/item/${r.slug}`, r.summarized_at.slice(0, 10)])];
   return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map(([u, d]) => `<url><loc>${h(u)}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("")}</urlset>`, { headers: { "content-type": "application/xml" } });
 }
@@ -263,27 +258,27 @@ export default {
 
     if (path === "/" ) {
       const today = new Date().toISOString().slice(0, 10);
-      const rows = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.starts_at >= ? ORDER BY i.significance DESC, m.starts_at LIMIT 12`).bind(today).all<ItemRow>();
+      const rows = await env.DB.prepare(`${ITEM_SELECT} WHERE ${VISIBLE} AND m.starts_at >= ? ORDER BY i.significance DESC, m.starts_at LIMIT 12`).bind(today).all<ItemRow>();
       const since = new Date(Date.now() - 92 * 86400000).toISOString().slice(0, 10);
-      const recent = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.starts_at < ? AND m.starts_at >= ? ORDER BY i.significance DESC, m.starts_at DESC LIMIT 12`).bind(today, since).all<ItemRow>();
+      const recent = await env.DB.prepare(`${ITEM_SELECT} WHERE ${VISIBLE} AND m.starts_at < ? AND m.starts_at >= ? ORDER BY i.significance DESC, m.starts_at DESC LIMIT 12`).bind(today, since).all<ItemRow>();
       return html(homePage(env, rows.results, recent.results, await coveredCities(env)));
     }
     if (path.startsWith("/item/")) {
       const slug = decodeURIComponent(path.slice(6));
-      const it = await env.DB.prepare(`${ITEM_SELECT} WHERE i.slug = ? AND i.is_land_use = 1`).bind(slug).first<ItemRow>();
+      const it = await env.DB.prepare(`${ITEM_SELECT} WHERE i.slug = ? AND ${VISIBLE}`).bind(slug).first<ItemRow>();
       if (!it) {
         const moved = await env.DB.prepare("SELECT new_slug FROM slug_redirects WHERE old_slug = ?").bind(slug).first<{ new_slug: string }>();
         if (moved) return new Response(null, { status: 301, headers: { location: `/item/${moved.new_slug}` } });
         return html(message(env, "Not found", "We couldn't find that item."), 404);
       }
-      const related = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.jurisdiction = ? AND i.slug != ? ORDER BY ABS(julianday(m.starts_at) - julianday(?)) LIMIT 4`).bind(it.jurisdiction, it.slug, it.starts_at).all<ItemRow>();
+      const related = await env.DB.prepare(`${ITEM_SELECT} WHERE ${VISIBLE} AND m.jurisdiction = ? AND i.slug != ? ORDER BY ABS(julianday(m.starts_at) - julianday(?)) LIMIT 4`).bind(it.jurisdiction, it.slug, it.starts_at).all<ItemRow>();
       return html(itemPage(env, it, related.results));
     }
     if (path === "/places") return html(placesIndex(env, await coveredCities(env)));
     if (path.startsWith("/places/")) {
       const slug = path.slice(8);
       if (!JURISDICTION_NAMES[slug] || !(await coveredCities(env)).includes(slug)) return html(message(env, "Not covered yet", "We don't cover that city yet. <a href=\"/places\">See the cities we cover</a>."), 404);
-      const rows = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.jurisdiction = ? ORDER BY m.starts_at DESC LIMIT 60`).bind(slug).all<ItemRow>();
+      const rows = await env.DB.prepare(`${ITEM_SELECT} WHERE ${VISIBLE} AND m.jurisdiction = ? ORDER BY m.starts_at DESC LIMIT 60`).bind(slug).all<ItemRow>();
       return html(placePage(env, slug, rows.results));
     }
     if (path === "/subscribe" && req.method === "POST") return subscribe(req, env);

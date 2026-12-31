@@ -137,3 +137,9 @@ CREATE TABLE IF NOT EXISTS list_reads (
   baseline_done INTEGER NOT NULL DEFAULT 0,
   note TEXT
 );
+
+-- One-time data fixes that have already run.
+CREATE TABLE IF NOT EXISTS once_done (
+  key TEXT PRIMARY KEY,
+  done_at TEXT NOT NULL
+);

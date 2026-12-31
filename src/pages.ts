@@ -95,7 +95,18 @@ export interface ItemRow {
   slug: string; headline: string | null; summary: string | null; raw_title: string; project_type: string | null; units: number | null;
   addresses: string | null; file_number: string | null; agenda_number: string | null; documents: string | null;
   starts_at: string; body: string; jurisdiction: string; location: string | null; agenda_url: string | null; meeting_url: string | null;
-  list_status?: string | null; list_note?: string | null;
+  list_status?: string | null; list_note?: string | null; event_date?: string | null; list_date?: string | null; citywide?: number | null;
+}
+
+/** The status to show today: a scheduled hearing whose date has passed reads as held. */
+export function shownStatus(it: ItemRow, today: string): string | null {
+  if (it.list_status === "hearing_scheduled" && it.event_date && it.event_date < today) return "heard";
+  return it.list_status ?? null;
+}
+
+function longDate(d: string): string {
+  const [y, m, day] = d.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, day)));
 }
 
 /** How a project's standing reads to a neighbor, from a city project list or a state exemption notice. */
@@ -107,6 +118,7 @@ export const STATUS_LABEL: Record<string, string> = {
   denied_or_withdrawn: "Denied or withdrawn",
   under_construction: "Being built",
   exempt_notice: "Exempt from environmental review",
+  heard: "Hearing held",
 };
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -119,7 +131,9 @@ function dateBadge(startsAt: string, today: string): string {
 
 function tags(it: ItemRow): string {
   const t = [it.project_type ? it.project_type.replace(/_/g, " ") : "", it.units ? `${it.units} homes` : ""].filter(Boolean);
-  const label = it.list_status ? STATUS_LABEL[it.list_status] : "";
+  const st = shownStatus(it, todayPacific());
+  const label = st ? STATUS_LABEL[st] : "";
+  if (it.citywide) t.unshift("citywide");
   if (!t.length && !label) return "";
   return `<div class="tags">${label ? `<span class="tag status">${h(label)}</span>` : ""}${t.map((x) => `<span class="tag">${h(x)}</span>`).join("")}</div>`;
 }
@@ -159,7 +173,7 @@ export function itemPage(env: Env, it: ItemRow, related: ItemRow[] = []): string
   const url = `${env.SITE_URL}/item/${it.slug}`;
   const lead = street && !title.includes(street) ? `${street}, ${cityShort}: ${title}` : `${title}, ${cityShort}`;
   const pageTitle = clip(lead, 72);
-  const description = clip(`${isList ? `${STATUS_LABEL[it.list_status ?? ""] ?? "Listed"} in ${cityShort}.` : isCeqa ? `Filed ${when}.` : `${past ? "Heard" : "Public hearing"} ${when} before the ${jname} ${it.body}.`} ${it.summary ?? it.raw_title}`, 158);
+  const description = clip(`${isList ? `${STATUS_LABEL[shownStatus(it, todayPacific()) ?? ""] ?? "Listed"} in ${cityShort}.` : isCeqa ? `Filed ${when}.` : `${past ? "Heard" : "Public hearing"} ${when} before the ${jname} ${it.body}.`} ${it.summary ?? it.raw_title}`, 158);
   const links = [
     it.agenda_url && !isList ? `<a href="${h(it.agenda_url)}" rel="nofollow">Official agenda</a>` : "",
     it.meeting_url ? `<a href="${h(it.meeting_url)}" rel="nofollow">Meeting page</a>` : "",
@@ -167,9 +181,9 @@ export function itemPage(env: Env, it: ItemRow, related: ItemRow[] = []): string
   ].filter(Boolean).join("");
   const prefill = street ? `${street}, ${cityShort}` : "";
   const how = isList
-    ? it.list_status === "approved_no_hearing"
+    ? shownStatus(it, todayPacific()) === "approved_no_hearing"
       ? `The city approved this without a public hearing, which state law allows for some projects, such as backyard homes, lot splits under SB 9 and some affordable housing. There's usually no comment period, but you can ask the city's planning department about it.`
-      : it.list_status === "in_review" || it.list_status === "hearing_scheduled"
+      : ["in_review", "hearing_scheduled", "heard"].includes(shownStatus(it, todayPacific()) ?? "")
         ? `This is on ${h(cityShort)}'s list of projects under review. If it's set for a public hearing, we'll send an alert to anyone signed up nearby. You can also contact the city's planning department to ask about it or send comments.`
         : `This comes from ${h(cityShort)}'s list of development projects. The city's planning department can tell you more.`
     : isCeqa
@@ -181,10 +195,10 @@ export function itemPage(env: Env, it: ItemRow, related: ItemRow[] = []): string
 <article class="card detail">${tags(it)}
 <h1>${h(title)}</h1>
 <div class="meta">${street ? `${h(street)} · ` : ""}${h(jname)} · ${h(it.body)}</div>
-${it.summary ? `<p style="font-size:18px;margin:16px 0 4px">${h(it.summary)}</p><p class="ai">Summary written by AI from the public agenda.</p>` : ""}
+${it.summary ? `<p style="font-size:18px;margin:16px 0 4px">${h(it.summary)}</p><p class="ai">Summary written by AI from the ${isList ? "city's project list" : isCeqa ? "state notice" : "public agenda"}${past && !isList && !isCeqa ? ", before the meeting took place" : ""}.</p>` : ""}
 <div class="facts">
-${isList ? `<div><b>Where it stands</b>${h(STATUS_LABEL[it.list_status ?? ""] ?? "Listed")}${it.list_note ? `<br>${h(it.list_note)}` : ""}</div><div><b>First listed by the city</b>${h(when)}</div>` : `<div><b>${isCeqa ? "Filed with the state" : past ? "Heard" : "Hearing"}</b>${h(when)}${it.location ? `<br>${h(it.location)}` : ""}</div>`}
-${addrs.length ? `<div><b>Location</b>${addrs.map(h).join("<br>")}</div>` : ""}
+${isList ? `<div><b>Where it stands</b>${h(STATUS_LABEL[shownStatus(it, todayPacific()) ?? ""] ?? "Listed")}${it.list_note ? `<br>${h(it.list_note)}` : ""}${it.list_date ? `<br><span class="ai">As of the city's list dated ${h(longDate(it.list_date))}</span>` : ""}</div><div><b>First seen on the city's list</b>${h(when)}</div>` : `<div><b>${isCeqa ? "Filed with the state" : past ? "Heard" : "Hearing"}</b>${h(when)}${it.location ? `<br>${h(it.location)}` : ""}</div>`}
+${it.citywide ? `<div><b>Location</b>Citywide</div>` : addrs.length ? `<div><b>Location</b>${addrs.map(h).join("<br>")}</div>` : ""}
 ${it.file_number ? `<div><b>File number</b>${h(it.file_number)}</div>` : ""}
 <div><b>${isList ? "Listed as" : isCeqa ? "Filed as" : `On the agenda as${it.agenda_number ? ` item ${h(it.agenda_number)}` : ""}`}</b>${h(it.raw_title)}</div>
 </div>
