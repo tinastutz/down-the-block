@@ -78,16 +78,16 @@ ${(opts.jsonLd ?? []).map((j) => `<script type="application/ld+json">${JSON.stri
 <br><a href="/about">About</a> · <a href="/privacy">Privacy</a> · <a href="mailto:hello@downtheblockalerts.com">hello@downtheblockalerts.com</a></div></footer></body></html>`;
 }
 
-export function subscribeForm(prefill = "", heading = "Get free alerts for your street"): string {
+export function subscribeForm(prefill = "", heading = "Want a heads-up about your street?"): string {
   return `<form class="signup" method="post" action="/subscribe">
 ${heading ? `<h2>${h(heading)}</h2>` : ""}<div class="fields">
 <div><label class="f" for="addr">Your address</label><input type="text" id="addr" name="address" required autocomplete="street-address" placeholder="1950 Parkside Dr, Concord" value="${h(prefill)}"></div>
 <div><label class="f" for="em">Email</label><input type="email" id="em" name="email" required autocomplete="email" placeholder="you@example.com"></div>
 <div><label class="f" for="rad">How far away</label><select id="rad" name="radius"><option value="0.25">¼ mile</option><option value="0.5" selected>½ mile</option><option value="1">1 mile</option></select></div>
-<label class="check full"><input type="checkbox" name="weekly" value="1" checked> Also send the weekly roundup of the biggest hearings in the county</label>
+<label class="check full"><input type="checkbox" name="weekly" value="1" checked> Also send me a weekly email with the biggest projects around the county</label>
 <input type="text" name="website" class="sr" tabindex="-1" autocomplete="off" aria-hidden="true">
-<div class="full"><button type="submit">Get free alerts</button></div></div>
-<p class="fine">Free. One email when something near you is on an agenda. Unsubscribe any time.</p></form>`;
+<div class="full"><button type="submit">Sign me up</button></div></div>
+<p class="fine">It's free. You'll only hear from us when something near you is on an agenda, and you can stop any time.</p></form>`;
 }
 
 export interface ItemRow {
@@ -193,20 +193,20 @@ const STEPS = `<div class="steps">
 <div class="step"><b><span class="num">2</span>We watch City Hall for you</b><p>Planning agendas get posted on a dozen different city websites. We check them all, several times a day.</p></div>
 <div class="step"><b><span class="num">3</span>You get a heads-up</b><p>A short email: what's proposed, when it's up for a vote, and how to have your say.</p></div></div>`;
 
-function cityChips(): string {
-  return `<div class="chips">${Object.entries(JURISDICTION_NAMES).map(([slug, name]) => `<a class="chip" href="/places/${slug}">${h(name)}</a>`).join("")}</div>`;
+function cityChips(cities: string[]): string {
+  return `<div class="chips">${cities.map((slug) => `<a class="chip" href="/places/${slug}">${h((JURISDICTION_NAMES[slug] ?? slug).replace(/^City of |^Town of /, ""))}</a>`).join("")}</div>`;
 }
 
-export function homePage(env: Env, upcoming: ItemRow[], recent: ItemRow[] = []): string {
-  const body = `<section class="hero"><span class="eyebrow">Free for Contra Costa County</span>
+export function homePage(env: Env, upcoming: ItemRow[], recent: ItemRow[] = [], cities: string[] = []): string {
+  const body = `<section class="hero"><span class="eyebrow">For neighbors in Contra Costa County</span>
 <h1>Know what's being built down the block.</h1>
-<p class="lede">New homes, stores, rezonings and cell towers go to a public hearing before they're approved. We read the agendas and email you when one is near your address.</p>
+<p class="lede">Before a new building, store or cell tower gets approved, it goes in front of a city board at a public meeting. Most people find out after. We'll email you when something near your home is on the schedule.</p>
 ${subscribeForm()}</section>
 ${STEPS}
-<section class="section"><div class="section-head"><h2>Coming up</h2><p>Hearings on upcoming agendas</p></div>
-${upcoming.length ? `<div class="grid">${upcoming.map(itemCard).join("")}</div>` : `<div class="card empty">New agendas are being read now. Check back soon.</div>`}</section>
-${recent.length ? `<section class="section"><div class="section-head"><h2>Recently on agendas</h2><p>Projects heard or filed in the last three months</p></div><div class="grid">${recent.map(itemCard).join("")}</div></section>` : ""}
-<section class="section"><h2>Browse by city</h2>${cityChips()}</section>`;
+<section class="section"><div class="section-head"><h2>Coming up</h2><p>On upcoming agendas</p></div>
+${upcoming.length ? `<div class="grid">${upcoming.map(itemCard).join("")}</div>` : `<div class="card empty">Nothing new on the calendar yet. Cities usually post agendas about a week before each meeting.</div>`}</section>
+${recent.length ? `<section class="section"><div class="section-head"><h2>Recently on agendas</h2><p>From the last three months</p></div><div class="grid">${recent.map(itemCard).join("")}</div></section>` : ""}
+${cities.length ? `<section class="section"><h2>Cities we cover</h2>${cityChips(cities)}<p class="fine">More cities are on the way.</p></section>` : ""}`;
   return layout(env, { title: `${env.SITE_NAME}: Contra Costa land-use hearing alerts`, description: "Free email alerts when a project near your address is on a Contra Costa County or city planning agenda.", body, canonical: env.SITE_URL });
 }
 
@@ -229,10 +229,8 @@ ${past.length ? `<section class="section"><div class="section-head"><h2>Recently
   return layout(env, { title: `${short} planning hearings and new projects | ${env.SITE_NAME}`, description: `Upcoming planning commission and zoning hearings in ${short}, CA, with a short summary of each project and free email alerts for your address.`, body, canonical: `${env.SITE_URL}/places/${slug}`, jsonLd: [crumbs] });
 }
 
-export function placesIndex(env: Env, covered: Set<string>): string {
-  const chips = Object.entries(JURISDICTION_NAMES)
-    .map(([slug, name]) => `<a class="chip${covered.has(slug) ? "" : " soon"}" href="/places/${slug}">${h(name)}${covered.has(slug) ? "" : " · soon"}</a>`).join("");
-  return layout(env, { title: `Cities covered | ${env.SITE_NAME}`, body: `<h1>Places we cover</h1><p class="lede">Contra Costa County and its cities. Dashed ones are still being added.</p><div class="chips">${chips}</div>` });
+export function placesIndex(env: Env, cities: string[]): string {
+  return layout(env, { title: `Cities we cover | ${env.SITE_NAME}`, body: `<h1>Cities we cover</h1><p class="lede">We're adding more cities in Contra Costa County. If yours isn't here yet, sign up anyway and we'll start sending alerts once it is.</p>${cityChips(cities)}<div class="section">${subscribeForm()}</div>` });
 }
 
 export function message(env: Env, title: string, text: string): string {

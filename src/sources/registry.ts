@@ -134,3 +134,6 @@ export const JURISDICTION_NAMES: Record<string, string> = {
   pittsburg: "Pittsburg", "pleasant-hill": "Pleasant Hill", richmond: "Richmond",
   "san-pablo": "San Pablo", "san-ramon": "San Ramon", "walnut-creek": "Walnut Creek",
 };
+
+/** Cities whose agenda-notice emails come to our inbox (Tina subscribed these by hand). */
+export const NOTICE_CITIES = ["orinda", "san-ramon", "lafayette", "walnut-creek"];

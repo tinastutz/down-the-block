@@ -4,7 +4,7 @@ import { geocode } from "./geocode";
 import { handleEmail } from "./inbound";
 import { aboutPage, comingSoonPage, homePage, itemPage, message, placePage, placesIndex, privacyPage, proPage, type ItemRow } from "./pages";
 import { backfillDone, runBackfill, runCollection, runDigest } from "./pipeline";
-import { JURISDICTION_NAMES, SOURCES } from "./sources/registry";
+import { JURISDICTION_NAMES, NOTICE_CITIES, SOURCES } from "./sources/registry";
 import type { Env } from "./types";
 import { escapeHtml as h, nowIso, randomToken } from "./util";
 
@@ -145,9 +145,17 @@ ${errors.results.length ? `<h2>Recent errors</h2><ul>${errors.results.map((e) =>
   return html(`<!doctype html><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard</title><style>body{font-family:sans-serif;max-width:960px;margin:0 auto;padding:16px;background:#f6f5f1}.card{background:#fff;border-radius:10px;padding:14px;margin:12px 0}.note{color:#6b7280;font-size:13px}td{border-bottom:1px solid #eee;padding:6px;vertical-align:top;font-size:14px}</style>${body}`);
 }
 
+/** Cities we actually cover: agendas read in the last four months, or notice emails coming in. County-wide state notices don't count. */
+async function coveredCities(env: Env): Promise<string[]> {
+  const since = new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10);
+  const rows = await env.DB.prepare("SELECT DISTINCT jurisdiction FROM meetings WHERE source != 'ceqanet' AND starts_at >= ?").bind(since).all<{ jurisdiction: string }>();
+  const set = new Set([...rows.results.map((r) => r.jurisdiction), ...NOTICE_CITIES]);
+  return Object.entries(JURISDICTION_NAMES).filter(([slug]) => set.has(slug)).sort((a, b) => a[1].replace(/^City of |^Town of /, "").localeCompare(b[1].replace(/^City of |^Town of /, ""))).map(([slug]) => slug);
+}
+
 async function sitemap(env: Env): Promise<Response> {
   const rows = await env.DB.prepare("SELECT slug, summarized_at FROM items WHERE is_land_use = 1 AND summarized_at IS NOT NULL ORDER BY first_seen DESC LIMIT 5000").all<{ slug: string; summarized_at: string }>();
-  const urls: [string, string?][] = [[env.SITE_URL], [`${env.SITE_URL}/places`], [`${env.SITE_URL}/pro`], ...Object.keys(JURISDICTION_NAMES).map((j): [string] => [`${env.SITE_URL}/places/${j}`]), ...rows.results.map((r): [string, string] => [`${env.SITE_URL}/item/${r.slug}`, r.summarized_at.slice(0, 10)])];
+  const urls: [string, string?][] = [[env.SITE_URL], [`${env.SITE_URL}/places`], [`${env.SITE_URL}/pro`], ...(await coveredCities(env)).map((j): [string] => [`${env.SITE_URL}/places/${j}`]), ...rows.results.map((r): [string, string] => [`${env.SITE_URL}/item/${r.slug}`, r.summarized_at.slice(0, 10)])];
   return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map(([u, d]) => `<url><loc>${h(u)}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("")}</urlset>`, { headers: { "content-type": "application/xml" } });
 }
 
@@ -191,7 +199,7 @@ export default {
       const rows = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.starts_at >= ? ORDER BY i.significance DESC, m.starts_at LIMIT 12`).bind(today).all<ItemRow>();
       const since = new Date(Date.now() - 92 * 86400000).toISOString().slice(0, 10);
       const recent = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.starts_at < ? AND m.starts_at >= ? ORDER BY i.significance DESC, m.starts_at DESC LIMIT 12`).bind(today, since).all<ItemRow>();
-      return html(homePage(env, rows.results, recent.results));
+      return html(homePage(env, rows.results, recent.results, await coveredCities(env)));
     }
     if (path.startsWith("/item/")) {
       const slug = decodeURIComponent(path.slice(6));
@@ -204,10 +212,10 @@ export default {
       const related = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.jurisdiction = ? AND i.slug != ? ORDER BY ABS(julianday(m.starts_at) - julianday(?)) LIMIT 4`).bind(it.jurisdiction, it.slug, it.starts_at).all<ItemRow>();
       return html(itemPage(env, it, related.results));
     }
-    if (path === "/places") return html(placesIndex(env, new Set(SOURCES.filter((s) => s.enabled).map((s) => s.jurisdiction))));
+    if (path === "/places") return html(placesIndex(env, await coveredCities(env)));
     if (path.startsWith("/places/")) {
       const slug = path.slice(8);
-      if (!JURISDICTION_NAMES[slug]) return html(message(env, "Not found", "We don't cover that place."), 404);
+      if (!JURISDICTION_NAMES[slug] || !(await coveredCities(env)).includes(slug)) return html(message(env, "Not covered yet", "We don't cover that city yet. <a href=\"/places\">See the cities we cover</a>."), 404);
       const rows = await env.DB.prepare(`${ITEM_SELECT} WHERE i.is_land_use = 1 AND m.jurisdiction = ? ORDER BY m.starts_at DESC LIMIT 60`).bind(slug).all<ItemRow>();
       return html(placePage(env, slug, rows.results));
     }
