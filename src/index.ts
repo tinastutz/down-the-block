@@ -2,7 +2,7 @@ import { ensureSchema } from "./db";
 import { emailLayout, emailsEnabled, sendEmail } from "./email";
 import { geocode } from "./geocode";
 import { handleEmail } from "./inbound";
-import { aboutPage, homePage, itemPage, message, placePage, placesIndex, privacyPage, proPage, type ItemRow } from "./pages";
+import { aboutPage, comingSoonPage, homePage, itemPage, message, placePage, placesIndex, privacyPage, proPage, type ItemRow } from "./pages";
 import { backfillDone, runBackfill, runCollection, runDigest } from "./pipeline";
 import { JURISDICTION_NAMES, SOURCES } from "./sources/registry";
 import type { Env } from "./types";
@@ -36,25 +36,8 @@ function previewGate(req: Request, env: Env, url: URL): Response | null {
   return comingSoon(env, url.searchParams.get("joined") === "1");
 }
 
-/** The only public page before launch. Hidden from search engines; the signup stores emails and sends nothing. */
 function comingSoon(env: Env, joined: boolean): Response {
-  const form = joined
-    ? `<p style="font-weight:600">Thanks, you're on the list. We'll let you know when it opens.</p>`
-    : `<form method="post" action="/early" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-<input name="email" type="email" required placeholder="Your email" style="flex:1 1 220px;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:16px">
-<input type="text" name="website" style="display:none" tabindex="-1" autocomplete="off">
-<button style="background:#1f2328;color:#fff;border:0;border-radius:8px;padding:10px 16px;font-size:16px">Tell me when it opens</button></form>`;
-  return html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>${h(env.SITE_NAME)}: coming soon</title></head>
-<body style="margin:0;background:#f6f5f1;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2328;line-height:1.55">
-<main style="max-width:600px;margin:0 auto;padding:64px 20px">
-<div style="font-weight:800;font-size:22px">${h(env.SITE_NAME)}</div>
-<h1 style="font-size:30px;line-height:1.2;margin:24px 0 12px">Know what's being built down the block.</h1>
-<p>Free email alerts when a project near your address comes up at a planning hearing in Contra Costa County or one of its cities. We read the public agendas and summarize them in plain English.</p>
-<p><b>Launching in January 2027.</b></p>
-${form}
-<p style="margin-top:32px;color:#6b7280;font-size:14px">Questions? Email <a href="mailto:hello@downtheblockalerts.com" style="color:#1d4ed8">hello@downtheblockalerts.com</a>.</p>
-</main></body></html>`);
+  return html(comingSoonPage(env, joined));
 }
 
 async function earlySignup(req: Request, env: Env): Promise<Response> {

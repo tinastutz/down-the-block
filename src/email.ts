@@ -63,11 +63,13 @@ async function trySend(env: Env, msg: OutgoingEmail): Promise<{ sent: boolean; r
 }
 
 export function emailLayout(env: Env, bodyHtml: string, unsubscribeUrl?: string): string {
-  return `<!doctype html><html><body style="margin:0;background:#f6f5f1;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2328">
-<div style="max-width:560px;margin:0 auto;padding:24px">
-<div style="font-weight:700;font-size:18px;margin-bottom:16px">${escapeHtml(env.SITE_NAME)}</div>
-<div style="background:#fff;border-radius:10px;padding:20px;line-height:1.5">${bodyHtml}</div>
-<p style="font-size:12px;color:#6b7280;margin-top:16px">Summaries are written by AI from public agendas and can contain mistakes. Always check the official agenda.<br>
-${escapeHtml(env.MAILING_ADDRESS ?? "")}${unsubscribeUrl ? `<br><a href="${escapeHtml(unsubscribeUrl)}" style="color:#6b7280">Unsubscribe</a>` : ""}</p>
+  return `<!doctype html><html><body style="margin:0;background:#faf7f0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c2321">
+<div style="max-width:560px;margin:0 auto;padding:24px 16px">
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:16px"><tr>
+<td style="background:#1d5b47;border-radius:8px;width:30px;height:30px;text-align:center;color:#fff;font-weight:700;font-size:15px;font-family:Georgia,serif">D</td>
+<td style="padding-left:10px;font-family:Georgia,'Palatino Linotype',serif;font-weight:700;font-size:19px;color:#1c2321">${escapeHtml(env.SITE_NAME)}</td></tr></table>
+<div style="background:#fff;border:1px solid #e7e1d4;border-top:4px solid #1d5b47;border-radius:12px;padding:22px;line-height:1.6;font-size:16px">${bodyHtml}</div>
+<p style="font-size:12px;color:#56605b;margin-top:16px;line-height:1.5">Summaries are written by AI from public agendas and can contain mistakes. Always check the official agenda.<br>
+${escapeHtml(env.MAILING_ADDRESS ?? "")}${unsubscribeUrl ? `<br><a href="${escapeHtml(unsubscribeUrl)}" style="color:#56605b">Unsubscribe</a>` : ""}</p>
 </div></body></html>`;
 }

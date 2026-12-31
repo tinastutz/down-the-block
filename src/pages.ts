@@ -2,36 +2,90 @@ import { JURISDICTION_NAMES } from "./sources/registry";
 import type { Env } from "./types";
 import { escapeHtml as h, formatMeetingTime } from "./util";
 
-const CSS = `*{box-sizing:border-box}body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2328;background:#f6f5f1;line-height:1.55}
-a{color:#1d4ed8}header,main,footer{max-width:760px;margin:0 auto;padding:16px 20px}
-header{display:flex;justify-content:space-between;align-items:center}header a.logo{font-weight:800;font-size:20px;color:#1f2328;text-decoration:none}
-nav a{margin-left:16px;font-size:15px}.card{background:#fff;border-radius:12px;padding:18px 20px;margin:14px 0;box-shadow:0 1px 2px rgba(0,0,0,.05)}
-.meta{color:#6b7280;font-size:14px}.tag{display:inline-block;background:#eef2ff;color:#3730a3;border-radius:999px;padding:2px 10px;font-size:12px;margin-right:6px}
-form.sub{display:flex;flex-wrap:wrap;gap:8px}form.sub input,form.sub select{padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:16px;flex:1 1 200px}
-button{background:#1f2328;color:#fff;border:0;border-radius:8px;padding:10px 16px;font-size:16px;cursor:pointer}
-h1{font-size:28px;line-height:1.2;margin:8px 0 12px}h2{font-size:20px;margin:6px 0}.note{font-size:13px;color:#6b7280}
-footer{color:#6b7280;font-size:13px;padding-bottom:40px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #e5e7eb;padding:6px;text-align:left;font-size:14px;vertical-align:top}`;
+/** Shared look: warm paper background, deep street-tree green, amber for dates. System fonts only, so pages stay fast. */
+export const CSS = `:root{--ink:#1c2321;--muted:#56605b;--paper:#faf7f0;--card:#fff;--line:#e7e1d4;--green:#1d5b47;--green-dark:#144235;--green-soft:#e6f0ea;--amber:#b4610f;--amber-soft:#fdf0dc;
+--serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;font-family:var(--sans);color:var(--ink);background:var(--paper);line-height:1.6;font-size:17px}
+a{color:var(--green);text-underline-offset:2px}a:hover{color:var(--green-dark)}
+:focus-visible{outline:3px solid #f2b33d;outline-offset:2px;border-radius:4px}
+.wrap{max-width:920px;margin:0 auto;padding:0 20px}
+.site-head{border-bottom:1px solid var(--line);background:var(--paper)}.site-head .wrap{display:flex;justify-content:space-between;align-items:center;min-height:64px;gap:12px}
+.logo{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font-family:var(--serif);font-weight:700;font-size:21px;letter-spacing:-.01em}
+.logo svg{flex:none}nav{display:flex;gap:18px;font-size:15px}nav a{color:var(--ink);text-decoration:none;font-weight:500}nav a:hover{color:var(--green)}
+main{padding:8px 0 48px}h1,h2,h3{font-family:var(--serif);letter-spacing:-.01em;line-height:1.2}
+h1{font-size:clamp(30px,6vw,46px);margin:28px 0 14px}h2{font-size:24px;margin:0 0 6px}h3{font-size:19px;margin:0 0 6px}
+.lede{font-size:19px;color:var(--muted);max-width:640px;margin:0 0 24px}
+.hero{padding:20px 0 8px}.eyebrow{display:inline-block;font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--green);background:var(--green-soft);border-radius:999px;padding:4px 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;margin:14px 0}
+.signup{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px;box-shadow:0 10px 30px -18px rgba(20,66,53,.45)}
+.signup h2{font-size:21px;margin-bottom:12px}
+.fields{display:grid;grid-template-columns:1fr;gap:12px}
+@media(min-width:720px){.fields{grid-template-columns:2fr 1.3fr 1fr}.fields .full{grid-column:1/-1}}
+label.f{display:block;font-size:14px;font-weight:600;margin-bottom:4px}
+input[type=text],input[type=email],select{width:100%;padding:12px 14px;border:1.5px solid #cfc7b6;border-radius:10px;font-size:16px;background:#fff;color:var(--ink);font-family:inherit}
+input:focus,select:focus{border-color:var(--green);outline:none;box-shadow:0 0 0 3px rgba(29,91,71,.18)}
+.check{display:flex;gap:8px;align-items:flex-start;font-size:15px;color:var(--muted)}.check input{margin-top:5px;width:18px;height:18px;accent-color:var(--green)}
+button,.btn{display:inline-block;background:var(--green);color:#fff;border:0;border-radius:10px;padding:13px 22px;font-size:17px;font-weight:600;cursor:pointer;font-family:inherit;text-decoration:none}
+button:hover,.btn:hover{background:var(--green-dark);color:#fff}
+.fine{font-size:14px;color:var(--muted);margin:10px 0 0}
+.steps{display:grid;gap:14px;margin:34px 0 10px;grid-template-columns:1fr}@media(min-width:720px){.steps{grid-template-columns:repeat(3,1fr)}}
+.step{padding:4px 0}.step b{display:flex;align-items:center;gap:10px;font-family:var(--serif);font-size:18px}.step p{margin:6px 0 0;color:var(--muted);font-size:16px}
+.num{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--green-soft);color:var(--green);font-family:var(--sans);font-size:15px;font-weight:700}
+.section{margin-top:40px}.section-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:6px}.section-head p{margin:0;color:var(--muted);font-size:15px}
+.grid{display:grid;gap:14px;grid-template-columns:1fr;margin-top:12px}@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}}
+.item{display:flex;gap:16px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;text-decoration:none;color:var(--ink);transition:border-color .15s,box-shadow .15s}
+.item:hover{border-color:#bfb6a3;box-shadow:0 8px 24px -18px rgba(0,0,0,.4);color:var(--ink)}
+.date{flex:none;width:58px;text-align:center;border-radius:12px;background:var(--amber-soft);color:var(--amber);padding:8px 0;line-height:1.1;align-self:flex-start}
+.date .m{display:block;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}.date .d{display:block;font-family:var(--serif);font-size:26px;font-weight:700;color:#7a3f06}
+.date.past{background:#efece4;color:var(--muted)}.date.past .d{color:var(--muted)}
+.item h3{font-size:18px}.meta{color:var(--muted);font-size:14px}
+.item .sum{margin:8px 0 0;font-size:15px;color:#33403b;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tags{margin:8px 0 0;display:flex;flex-wrap:wrap;gap:6px}.tag{display:inline-block;background:var(--green-soft);color:var(--green-dark);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600;text-transform:capitalize}
+.empty{color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.chip{display:inline-block;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 14px;font-size:15px;text-decoration:none;color:var(--ink)}
+.chip:hover{border-color:var(--green);color:var(--green)}.chip.soon{color:var(--muted);border-style:dashed}
+.crumb{font-size:14px;margin:22px 0 0}.crumb a{text-decoration:none}
+.detail h1{font-size:clamp(28px,5vw,38px);margin:12px 0 10px}.facts{display:grid;gap:10px;grid-template-columns:1fr;margin:18px 0;padding:16px;background:var(--paper);border-radius:12px}
+@media(min-width:640px){.facts{grid-template-columns:1fr 1fr}}.facts div{font-size:15px}.facts b{display:block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.callout{border-left:4px solid var(--green);background:var(--green-soft);padding:12px 16px;border-radius:0 10px 10px 0;font-size:15px;margin:16px 0}
+.ai{font-size:13px;color:var(--muted)}.links a{margin-right:14px;white-space:nowrap}
+.site-foot{border-top:1px solid var(--line);color:var(--muted);font-size:14px;padding:28px 0 48px}.site-foot a{color:var(--muted)}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--line);padding:6px;text-align:left;font-size:14px;vertical-align:top}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+ul{padding-left:20px}`;
+
+/** The mark: a rooftop over a street line, in a rounded green tile. */
+export const LOGO = `<svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#1d5b47"/><path d="M8 17.5 17 10l9 7.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.5 16v7.5h11V16" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/><path d="M6 27h22" stroke="#f2b33d" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+
+function head(title: string, extra = ""): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${h(title)}</title><meta name="theme-color" content="#1d5b47">
+<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(LOGO.replace('aria-hidden="true"', 'xmlns="http://www.w3.org/2000/svg"'))}">${extra}
+<style>${CSS}</style></head>`;
+}
 
 export function layout(env: Env, opts: { title: string; description?: string; body: string; canonical?: string; noindex?: boolean }): string {
   const noindex = opts.noindex || env.SITE_LIVE !== "true";
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${h(opts.title)}</title>${opts.description ? `<meta name="description" content="${h(opts.description)}">` : ""}
-${opts.canonical ? `<link rel="canonical" href="${h(opts.canonical)}">` : ""}${noindex ? `<meta name="robots" content="noindex">` : ""}
-<style>${CSS}</style></head><body>
-<header><a class="logo" href="/">${h(env.SITE_NAME)}</a><nav><a href="/places">Cities</a><a href="/pro">Pro</a></nav></header>
-<main>${opts.body}</main>
-<footer>${h(env.SITE_NAME)} reads public agendas from Contra Costa County and its cities and summarizes land-use items with AI. Summaries can contain mistakes, so always check the official agenda before you rely on one. Not affiliated with any government.
-<br><a href="/about">About</a> · <a href="/privacy">Privacy</a></footer></body></html>`;
+  const extra = `${opts.description ? `<meta name="description" content="${h(opts.description)}">` : ""}
+${opts.canonical ? `<link rel="canonical" href="${h(opts.canonical)}">` : ""}${noindex ? `<meta name="robots" content="noindex">` : ""}`;
+  return `${head(opts.title, extra)}<body>
+<header class="site-head"><div class="wrap"><a class="logo" href="/">${LOGO}<span>${h(env.SITE_NAME)}</span></a>
+<nav aria-label="Main"><a href="/places">Cities</a><a href="/pro">Pro</a><a href="/about">About</a></nav></div></header>
+<main class="wrap">${opts.body}</main>
+<footer class="site-foot"><div class="wrap">${h(env.SITE_NAME)} reads public agendas from Contra Costa County and its cities and summarizes land-use items with AI. Summaries can contain mistakes, so check the official agenda before you rely on one. Not affiliated with any government.
+<br><a href="/about">About</a> · <a href="/privacy">Privacy</a> · <a href="mailto:hello@downtheblockalerts.com">hello@downtheblockalerts.com</a></div></footer></body></html>`;
 }
 
-export function subscribeForm(prefill = ""): string {
-  return `<form class="sub" method="post" action="/subscribe">
-<input name="address" required placeholder="Your street address, e.g. 1950 Parkside Dr, Concord" value="${h(prefill)}">
-<input name="email" type="email" required placeholder="Email">
-<select name="radius"><option value="0.25">Within ¼ mile</option><option value="0.5" selected>Within ½ mile</option><option value="1">Within 1 mile</option></select>
-<label class="note" style="flex-basis:100%"><input type="checkbox" name="weekly" value="1" checked> Also send me the weekly roundup of the biggest hearings in the county</label>
-<input type="text" name="website" style="display:none" tabindex="-1" autocomplete="off">
-<button type="submit">Get free alerts</button></form>`;
+export function subscribeForm(prefill = "", heading = "Get free alerts for your street"): string {
+  return `<form class="signup" method="post" action="/subscribe">
+${heading ? `<h2>${h(heading)}</h2>` : ""}<div class="fields">
+<div><label class="f" for="addr">Your address</label><input type="text" id="addr" name="address" required autocomplete="street-address" placeholder="1950 Parkside Dr, Concord" value="${h(prefill)}"></div>
+<div><label class="f" for="em">Email</label><input type="email" id="em" name="email" required autocomplete="email" placeholder="you@example.com"></div>
+<div><label class="f" for="rad">How far away</label><select id="rad" name="radius"><option value="0.25">¼ mile</option><option value="0.5" selected>½ mile</option><option value="1">1 mile</option></select></div>
+<label class="check full"><input type="checkbox" name="weekly" value="1" checked> Also send the weekly roundup of the biggest hearings in the county</label>
+<input type="text" name="website" class="sr" tabindex="-1" autocomplete="off" aria-hidden="true">
+<div class="full"><button type="submit">Get free alerts</button></div></div>
+<p class="fine">Free. One email when something near you is on an agenda. Unsubscribe any time.</p></form>`;
 }
 
 export interface ItemRow {
@@ -40,10 +94,28 @@ export interface ItemRow {
   starts_at: string; body: string; jurisdiction: string; location: string | null; agenda_url: string | null; meeting_url: string | null;
 }
 
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function dateBadge(startsAt: string, today: string): string {
+  const [y, m, d] = startsAt.slice(0, 10).split("-").map(Number);
+  const past = startsAt.slice(0, 10) < today;
+  return `<div class="date${past ? " past" : ""}" aria-hidden="true"><span class="m">${MON[m - 1] ?? ""}</span><span class="d">${d || ""}</span><span class="m" style="font-size:10px">${y}</span></div>`;
+}
+
+function tags(it: ItemRow): string {
+  const t = [it.project_type ? it.project_type.replace(/_/g, " ") : "", it.units ? `${it.units} homes` : ""].filter(Boolean);
+  return t.length ? `<div class="tags">${t.map((x) => `<span class="tag">${h(x)}</span>`).join("")}</div>` : "";
+}
+
+function todayPacific(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
+}
+
 export function itemCard(it: ItemRow): string {
-  return `<div class="card"><a href="/item/${h(it.slug)}"><h2>${h(it.headline || it.raw_title)}</h2></a>
-<div class="meta">${h(JURISDICTION_NAMES[it.jurisdiction] ?? it.jurisdiction)} · ${h(it.body)} · ${h(formatMeetingTime(it.starts_at))}</div>
-${it.summary ? `<p>${h(it.summary)}</p>` : ""}</div>`;
+  return `<a class="item" href="/item/${h(it.slug)}">${dateBadge(it.starts_at, todayPacific())}<div>
+<h3>${h(it.headline || it.raw_title)}</h3>
+<div class="meta">${h(JURISDICTION_NAMES[it.jurisdiction] ?? it.jurisdiction)} · ${h(it.body)}</div>
+${it.summary ? `<p class="sum">${h(it.summary)}</p>` : ""}${tags(it)}</div></a>`;
 }
 
 export function itemPage(env: Env, it: ItemRow): string {
@@ -51,52 +123,91 @@ export function itemPage(env: Env, it: ItemRow): string {
   const addrs: string[] = JSON.parse(it.addresses || "[]");
   const jname = JURISDICTION_NAMES[it.jurisdiction] ?? it.jurisdiction;
   const title = it.headline || it.raw_title;
-  const body = `<div class="card">
-${it.project_type ? `<span class="tag">${h(it.project_type.replace(/_/g, " "))}</span>` : ""}${it.units ? `<span class="tag">${it.units} homes</span>` : ""}
+  const isCeqa = it.body.startsWith("State environmental notice");
+  const links = [
+    it.agenda_url ? `<a href="${h(it.agenda_url)}" rel="nofollow">Official agenda</a>` : "",
+    it.meeting_url ? `<a href="${h(it.meeting_url)}" rel="nofollow">Meeting page</a>` : "",
+    ...docs.filter((d) => d.url !== it.agenda_url).slice(0, 6).map((d) => `<a href="${h(d.url)}" rel="nofollow">${h(d.name)}</a>`),
+  ].filter(Boolean).join("");
+  const body = `<p class="crumb"><a href="/places/${h(it.jurisdiction)}">← ${h(jname)}</a></p>
+<article class="card detail">${tags(it)}
 <h1>${h(title)}</h1>
-<div class="meta">${h(jname)} · ${h(it.body)}<br>${h(formatMeetingTime(it.starts_at))}${it.location ? ` · ${h(it.location)}` : ""}</div>
-${it.summary ? `<p>${h(it.summary)}</p><p class="note">Summary written by AI from the public agenda.</p>` : ""}
-${addrs.length ? `<p><b>Location:</b> ${addrs.map(h).join("; ")}</p>` : ""}
-${it.file_number ? `<p><b>File number:</b> ${h(it.file_number)}</p>` : ""}
-<p><b>As listed on the agenda${it.agenda_number ? ` (item ${h(it.agenda_number)})` : ""}:</b><br>${h(it.raw_title)}</p>
-<p>${it.agenda_url ? `<a href="${h(it.agenda_url)}" rel="nofollow">Official agenda</a>` : ""}${it.meeting_url ? ` · <a href="${h(it.meeting_url)}" rel="nofollow">Meeting page</a>` : ""}
-${docs.filter((d) => d.url !== it.agenda_url).slice(0, 6).map((d) => ` · <a href="${h(d.url)}" rel="nofollow">${h(d.name)}</a>`).join("")}</p>
-${it.body.startsWith("State environmental notice") ? `<p class="note">This is a notice filed with the state under CEQA, California's environmental review law. Some projects are approved without a public hearing, so this may be the only public notice.</p>` : `<p class="note">You can usually speak at the hearing or send written comments to the ${h(it.body)} before it meets. The official agenda says how.</p>`}</div>
-<div class="card"><h2>Get an email when something like this comes up near you</h2>${subscribeForm()}</div>`;
+<div class="meta">${h(jname)} · ${h(it.body)}</div>
+${it.summary ? `<p style="font-size:18px;margin:16px 0 4px">${h(it.summary)}</p><p class="ai">Summary written by AI from the public agenda.</p>` : ""}
+<div class="facts">
+<div><b>${isCeqa ? "Filed" : "Hearing"}</b>${h(formatMeetingTime(it.starts_at))}${it.location ? `<br>${h(it.location)}` : ""}</div>
+${addrs.length ? `<div><b>Location</b>${addrs.map(h).join("<br>")}</div>` : ""}
+${it.file_number ? `<div><b>File number</b>${h(it.file_number)}</div>` : ""}
+<div><b>On the agenda as${it.agenda_number ? ` item ${h(it.agenda_number)}` : ""}</b>${h(it.raw_title)}</div>
+</div>
+${links ? `<p class="links">${links}</p>` : ""}
+<div class="callout">${isCeqa ? "This is a notice filed with the state under CEQA, California's environmental review law. Some projects are approved without a public hearing, so this may be the only public notice." : `You can usually speak at the hearing or send written comments to the ${h(it.body)} before it meets. The official agenda says how.`}</div>
+</article>
+<div class="section">${subscribeForm("", "Hear about projects like this near you")}</div>`;
   return layout(env, { title: `${title} | ${jname} | ${env.SITE_NAME}`, description: it.summary ?? undefined, body, canonical: `${env.SITE_URL}/item/${it.slug}` });
 }
 
+const STEPS = `<div class="steps">
+<div class="step"><b><span class="num">1</span>Add your address</b><p>Pick how close counts: a quarter mile up to a mile.</p></div>
+<div class="step"><b><span class="num">2</span>We read the agendas</b><p>Every few hours we check the county's and cities' planning agendas and state notices.</p></div>
+<div class="step"><b><span class="num">3</span>Get a plain-English email</b><p>What's proposed, when the hearing is, and how to weigh in.</p></div></div>`;
+
+function cityChips(): string {
+  return `<div class="chips">${Object.entries(JURISDICTION_NAMES).map(([slug, name]) => `<a class="chip" href="/places/${slug}">${h(name)}</a>`).join("")}</div>`;
+}
+
 export function homePage(env: Env, upcoming: ItemRow[], recent: ItemRow[] = []): string {
-  const body = `<h1>Know what's being built down the block.</h1>
-<p>Free email alerts when a project near your address is on a Contra Costa planning agenda: new homes, stores, rezonings, cell towers and more. We read the county's and cities' agendas so you don't have to.</p>
-<div class="card">${subscribeForm()}<p class="note">Free. One email per nearby hearing, plus an optional weekly roundup. Unsubscribe any time.</p></div>
-<h2 style="margin-top:28px">Coming up</h2>
-${upcoming.length ? upcoming.map(itemCard).join("") : `<div class="card">New agendas are being read now. Check back soon.</div>`}
-${recent.length ? `<h2 style="margin-top:28px">Recently on agendas</h2><p class="note">Projects heard or filed in the last three months.</p>${recent.map(itemCard).join("")}` : ""}`;
+  const body = `<section class="hero"><span class="eyebrow">Free for Contra Costa County</span>
+<h1>Know what's being built down the block.</h1>
+<p class="lede">New homes, stores, rezonings and cell towers go to a public hearing before they're approved. We read the agendas and email you when one is near your address.</p>
+${subscribeForm()}</section>
+${STEPS}
+<section class="section"><div class="section-head"><h2>Coming up</h2><p>Hearings on upcoming agendas</p></div>
+${upcoming.length ? `<div class="grid">${upcoming.map(itemCard).join("")}</div>` : `<div class="card empty">New agendas are being read now. Check back soon.</div>`}</section>
+${recent.length ? `<section class="section"><div class="section-head"><h2>Recently on agendas</h2><p>Projects heard or filed in the last three months</p></div><div class="grid">${recent.map(itemCard).join("")}</div></section>` : ""}
+<section class="section"><h2>Browse by city</h2>${cityChips()}</section>`;
   return layout(env, { title: `${env.SITE_NAME}: Contra Costa land-use hearing alerts`, description: "Free email alerts when a project near your address is on a Contra Costa County or city planning agenda.", body, canonical: env.SITE_URL });
 }
 
 export function placePage(env: Env, slug: string, items: ItemRow[]): string {
   const name = JURISDICTION_NAMES[slug] ?? slug;
-  const body = `<h1>Land-use hearings in ${h(name)}</h1>
-${items.length ? items.map(itemCard).join("") : `<div class="card">No land-use items found yet. ${h(name)} may not be covered yet; we're adding cities through January.</div>`}
-<div class="card"><h2>Get alerts for your address</h2>${subscribeForm()}</div>`;
+  const body = `<p class="crumb"><a href="/places">← All cities</a></p><h1>Land-use hearings in ${h(name)}</h1>
+<p class="lede">Planning and zoning items from ${h(name)}'s public agendas, newest first.</p>
+${items.length ? `<div class="grid">${items.map(itemCard).join("")}</div>` : `<div class="card empty">No land-use items found yet. ${h(name)} may not be covered yet; we're adding cities through January.</div>`}
+<div class="section">${subscribeForm("", `Get alerts for your address in ${name}`)}</div>`;
   return layout(env, { title: `${name} planning and zoning hearings | ${env.SITE_NAME}`, body, canonical: `${env.SITE_URL}/places/${slug}` });
 }
 
 export function placesIndex(env: Env, covered: Set<string>): string {
-  const rows = Object.entries(JURISDICTION_NAMES)
-    .map(([slug, name]) => `<li><a href="/places/${slug}">${h(name)}</a>${covered.has(slug) ? "" : ` <span class="note">(coming soon)</span>`}</li>`).join("");
-  return layout(env, { title: `Cities covered | ${env.SITE_NAME}`, body: `<h1>Places we cover</h1><div class="card"><ul>${rows}</ul></div>` });
+  const chips = Object.entries(JURISDICTION_NAMES)
+    .map(([slug, name]) => `<a class="chip${covered.has(slug) ? "" : " soon"}" href="/places/${slug}">${h(name)}${covered.has(slug) ? "" : " · soon"}</a>`).join("");
+  return layout(env, { title: `Cities covered | ${env.SITE_NAME}`, body: `<h1>Places we cover</h1><p class="lede">Contra Costa County and its cities. Dashed ones are still being added.</p><div class="chips">${chips}</div>` });
 }
 
 export function message(env: Env, title: string, text: string): string {
-  return layout(env, { title: `${title} | ${env.SITE_NAME}`, body: `<div class="card"><h1>${h(title)}</h1><p>${text}</p><p><a href="/">Back to the home page</a></p></div>`, noindex: true });
+  return layout(env, { title: `${title} | ${env.SITE_NAME}`, body: `<div class="card" style="max-width:620px;margin:40px auto"><h1 style="font-size:30px;margin-top:0">${h(title)}</h1><p>${text}</p><p><a class="btn" href="/">Back to the home page</a></p></div>`, noindex: true });
+}
+
+/** The only public page before launch. Hidden from search engines; the signup stores emails and sends nothing. */
+export function comingSoonPage(env: Env, joined: boolean): string {
+  const form = joined
+    ? `<p class="callout" style="font-weight:600">Thanks, you're on the list. We'll email you when it opens.</p>`
+    : `<form class="signup" method="post" action="/early"><h2>Be first to know when it opens</h2><div class="fields" style="grid-template-columns:1fr">
+<div><label class="f" for="em">Email</label><input type="email" id="em" name="email" required autocomplete="email" placeholder="you@example.com"></div>
+<input type="text" name="website" class="sr" tabindex="-1" autocomplete="off" aria-hidden="true">
+<div><button type="submit">Tell me when it opens</button></div></div><p class="fine">One email at launch. Nothing else.</p></form>`;
+  return `${head(`${env.SITE_NAME}: coming soon`, `<meta name="robots" content="noindex">`)}<body>
+<header class="site-head"><div class="wrap"><span class="logo">${LOGO}<span>${h(env.SITE_NAME)}</span></span></div></header>
+<main class="wrap" style="max-width:680px"><section class="hero"><span class="eyebrow">Launching January 2027</span>
+<h1>Know what's being built down the block.</h1>
+<p class="lede">Free email alerts when a project near your address comes up at a planning hearing in Contra Costa County or one of its cities. We read the public agendas and explain them in plain English.</p>
+${form}</section>${STEPS}</main>
+<footer class="site-foot"><div class="wrap" style="max-width:680px">Questions? Email <a href="mailto:hello@downtheblockalerts.com">hello@downtheblockalerts.com</a>.</div></footer></body></html>`;
 }
 
 export function proPage(env: Env): string {
-  const body = `<h1>${h(env.SITE_NAME)} Pro</h1>
-<p>For realtors, builders, investors and anyone who tracks more than one address. We're planning:</p>
+  const body = `<span class="eyebrow" style="margin-top:28px">$29 a month when it opens</span><h1>${h(env.SITE_NAME)} Pro</h1>
+<p class="lede">For realtors, builders, investors and anyone who tracks more than one address. We're planning:</p>
 <div class="card"><ul>
 <li>Alerts for many addresses, a whole city or a custom area on a map</li>
 <li>Filters by project type and size, such as 10 or more homes</li>
@@ -104,12 +215,12 @@ export function proPage(env: Env): string {
 <li>Outcome tracking: approved, denied or continued</li>
 <li>A spreadsheet export of every item</li></ul>
 <p><b>$29 a month</b> when it opens. Nobody is charged during the test, and joining the waitlist costs nothing.</p></div>
-<div class="card"><h2>Join the waitlist</h2><form class="sub" method="post" action="/pro">
-<input name="email" type="email" required placeholder="Email">
-<select name="role"><option value="">I'm a...</option><option>Homeowner or renter</option><option>Realtor</option><option>Builder or developer</option><option>Investor</option><option>Architect, engineer or consultant</option><option>Journalist</option><option>Neighborhood group</option><option>Other</option></select>
-<input name="note" placeholder="What would you use it for? (optional)" style="flex-basis:100%">
-<input type="text" name="website" style="display:none" tabindex="-1" autocomplete="off">
-<button type="submit">Join the waitlist</button></form></div>`;
+<form class="signup" method="post" action="/pro"><h2>Join the waitlist</h2><div class="fields" style="grid-template-columns:1fr">
+<div><label class="f" for="pem">Email</label><input type="email" id="pem" name="email" required autocomplete="email" placeholder="you@example.com"></div>
+<div><label class="f" for="role">I'm a...</label><select id="role" name="role"><option value="">Choose one</option><option>Homeowner or renter</option><option>Realtor</option><option>Builder or developer</option><option>Investor</option><option>Architect, engineer or consultant</option><option>Journalist</option><option>Neighborhood group</option><option>Other</option></select></div>
+<div><label class="f" for="note">What would you use it for? (optional)</label><input type="text" id="note" name="note"></div>
+<input type="text" name="website" class="sr" tabindex="-1" autocomplete="off" aria-hidden="true">
+<div><button type="submit">Join the waitlist</button></div></div></form>`;
   return layout(env, { title: `${env.SITE_NAME} Pro waitlist`, body, canonical: `${env.SITE_URL}/pro` });
 }
 
