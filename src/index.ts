@@ -58,6 +58,17 @@ function isAdmin(req: Request, env: Env, url: URL): boolean {
   return url.searchParams.get("key") === env.ADMIN_KEY || cookie(req, "admin") === env.ADMIN_KEY;
 }
 
+/** Where a signup came from: the utm_source/utm_campaign of the first link they arrived by, else the site that sent them, else "direct". */
+function signupSource(req: Request, f: FormData): string {
+  const tagged = String(f.get("src") ?? "").toLowerCase().replace(/[^a-z0-9_/-]/g, "").slice(0, 81);
+  if (tagged && !tagged.startsWith("/")) return tagged.replace(/\/$/, "");
+  try {
+    const host = new URL(req.headers.get("referer") ?? "").hostname.replace(/^www\./, "");
+    if (host && host !== "downtheblockalerts.com") return `ref:${host}`;
+  } catch { /* no referrer */ }
+  return "direct";
+}
+
 async function subscribe(req: Request, env: Env): Promise<Response> {
   const f = await req.formData();
   if (String(f.get("website") ?? "")) return html(message(env, "Thanks", "Check your email to confirm."));
@@ -79,7 +90,7 @@ async function subscribe(req: Request, env: Env): Promise<Response> {
   const token = randomToken();
   await env.DB.prepare(
     "INSERT INTO subscribers (email, address, lat, lon, radius_miles, weekly, token, created_at, referrer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  ).bind(email, g.matched, g.lat, g.lon, radius, weekly, token, nowIso(), (req.headers.get("referer") ?? "").slice(0, 200)).run();
+  ).bind(email, g.matched, g.lat, g.lon, radius, weekly, token, nowIso(), signupSource(req, f)).run();
   const confirmUrl = `${env.SITE_URL}/confirm?t=${token}`;
   const r = await sendEmail(env, {
     to: email,
@@ -140,6 +151,10 @@ async function adminPage(env: Env): Promise<Response> {
   const mail = await env.DB.prepare("SELECT sent_at, to_addr, subject, ok, reason FROM email_log ORDER BY id DESC LIMIT 10").all<{ sent_at: string; to_addr: string; subject: string; ok: number; reason: string | null }>();
   const inbox = await env.DB.prepare("SELECT received_at, from_addr, subject, jurisdiction, status, note FROM inbox ORDER BY id DESC LIMIT 15").all<{ received_at: string; from_addr: string; subject: string; jurisdiction: string | null; status: string; note: string }>();
   const lists = await env.DB.prepare("SELECT list_id, read_on, note FROM list_reads").all<{ list_id: string; read_on: string | null; note: string | null }>();
+  const sources = await env.DB.prepare(
+    `SELECT CASE WHEN referrer IS NULL OR referrer = '' OR referrer LIKE 'http%' THEN 'direct' ELSE referrer END AS src, COUNT(*) AS n, SUM(confirmed_at IS NOT NULL) AS confirmed
+       FROM subscribers GROUP BY src ORDER BY n DESC LIMIT 30`,
+  ).all<{ src: string; n: number; confirmed: number }>();
   const listCounts = await env.DB.prepare("SELECT m.source, COUNT(*) AS n FROM items i JOIN meetings m ON m.id = i.meeting_id WHERE m.source LIKE 'list:%' GROUP BY m.source").all<{ source: string; n: number }>();
   const accuracy = lu.reviewed ? `${Math.round((100 * lu.ok) / lu.reviewed)}% of ${lu.reviewed} checked` : "none checked yet";
   const reviewForm = (id: string) => ["ok", "wrong_address", "wrong_date", "wrong_summary", "not_land_use"]
@@ -156,6 +171,8 @@ ${recent.results.map((r) => `<tr><td>${h(r.starts_at.slice(0, 10))}<br>${h(JURIS
 ${r.agenda_url ? `<br><a href="${h(r.agenda_url)}">agenda</a>` : ""}</td><td>${r.review ? h(r.review) : reviewForm(r.id)}</td></tr>`).join("")}</table></div>
 <div class="card"><h2>Sources</h2><ul>${SOURCES.map((s) => `<li>${h(s.jurisdictionName)}: ${h(s.kind)} ${s.enabled ? "" : "(off)"} ${s.note ? `<span class="note">${h(s.note)}</span>` : ""}</li>`).join("")}</ul>
 <h2>City project lists</h2><ul>${PROJECT_LISTS.map((l) => { const r = lists.results.find((x) => x.list_id === l.id); const n = listCounts.results.find((x) => x.source === l.id)?.n ?? 0; return `<li>${h(l.city)}: ${l.enabled ? `${n} project(s) stored · ${r?.read_on ? `last read ${h(r.read_on)}` : "not read yet"}${r?.note ? ` <span class="note">last error: ${h(r.note)}</span>` : ""}` : `off <span class="note">${h(l.note ?? "")}</span>`}</li>`; }).join("")}</ul>
+<h2>Where signups came from</h2>${sources.results.length ? `<table>${sources.results.map((r) => `<tr><td>${h(r.src)}</td><td>${r.n} signed up</td><td>${r.confirmed} confirmed</td></tr>`).join("")}</table>` : `<p class="note">No signups yet.</p>`}
+<p class="note">Tag links you share like ?utm_source=nextdoor&amp;utm_campaign=orinda-altarinda.</p>
 <h2>Emails sent</h2>${mail.results.length ? `<table>${mail.results.map((m) => `<tr><td>${h(m.sent_at.slice(0, 16))}</td><td>${h(m.to_addr)}<br><span class="note">${h(m.subject)}</span></td><td>${m.ok ? "sent" : `not sent <span class="note">${h(m.reason ?? "")}</span>`}</td></tr>`).join("")}</table>` : `<p class="note">No emails tried yet.</p>`}
 <h2>Agenda notice emails</h2>${inbox.results.length ? `<table>${inbox.results.map((m) => `<tr><td>${h(m.received_at.slice(0, 16))}</td><td>${h(m.from_addr)}<br><span class="note">${h(m.subject)}</span></td><td>${h(m.jurisdiction ?? "")}</td><td>${h(m.status)} <span class="note">${h(m.note)}</span></td></tr>`).join("")}</table>` : `<p class="note">None received yet.</p>`}
 ${errors.results.length ? `<h2>Recent errors</h2><ul>${errors.results.map((e) => `<li><code>${h(e.id)}</code> ${h(e.error)}</li>`).join("")}</ul>` : ""}</div>`;

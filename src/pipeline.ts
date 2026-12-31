@@ -283,6 +283,7 @@ export async function sendAlerts(env: Env, log: RunLog) {
       const already = await env.DB.prepare("SELECT 1 FROM alerts_sent WHERE subscriber_id = ? AND item_id = ?").bind(s.id, it.id).first();
       if (already) continue;
       const itemUrl = `${env.SITE_URL}/item/${it.slug}`;
+      const shareUrl = `${itemUrl}?utm_source=share&utm_campaign=alert`;
       const unsub = `${env.SITE_URL}/unsubscribe?t=${s.token}`;
       const dist = miles < 0.1 ? "right by" : `${miles.toFixed(1)} miles from`;
       const isList = it.source.startsWith("list:");
@@ -293,8 +294,9 @@ export async function sendAlerts(env: Env, log: RunLog) {
 <h2 style="font-size:18px;margin:12px 0">${escapeHtml(it.headline)}</h2>
 <p>${escapeHtml(it.summary)}</p>
 <p><b>${escapeHtml(it.body)}</b><br>${escapeHtml(when)}</p>
-<p><a href="${escapeHtml(itemUrl)}">See the details and the official agenda</a></p>`, unsub);
-      const text = `${lead} ${s.address}.\n\n${it.headline}\n\n${it.summary}\n\n${it.body}, ${when}\n\nDetails: ${itemUrl}\n\nUnsubscribe: ${unsub}\n${env.MAILING_ADDRESS ?? ""}`;
+<p><a href="${escapeHtml(itemUrl)}">See the details and the official agenda</a></p>
+<p style="font-size:14px;color:#56605b">Know a neighbor on this street? Share this project: <a href="${escapeHtml(shareUrl)}">${escapeHtml(shareUrl)}</a></p>`, unsub);
+      const text = `${lead} ${s.address}.\n\n${it.headline}\n\n${it.summary}\n\n${it.body}, ${when}\n\nDetails: ${itemUrl}\n\nKnow a neighbor on this street? Share this project: ${shareUrl}\n\nUnsubscribe: ${unsub}\n${env.MAILING_ADDRESS ?? ""}`;
       const r = await sendEmail(env, { to: s.email, subject: `Near you: ${it.headline}`, html, text, unsubscribeUrl: unsub });
       if (r.sent) {
         await env.DB.prepare("INSERT INTO alerts_sent (subscriber_id, item_id, sent_at) VALUES (?, ?, ?)").bind(s.id, it.id, nowIso()).run();

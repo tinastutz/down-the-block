@@ -75,7 +75,8 @@ ${(opts.jsonLd ?? []).map((j) => `<script type="application/ld+json">${JSON.stri
 <nav aria-label="Main"><a href="/places">Cities</a><a href="/pro">Pro</a><a href="/about">About</a></nav></div></header>
 <main class="wrap">${opts.body}</main>
 <footer class="site-foot"><div class="wrap">${h(env.SITE_NAME)} reads public agendas from Contra Costa County and its cities and summarizes land-use items with AI. Summaries can contain mistakes, so check the official agenda before you rely on one. Not affiliated with any government.
-<br><a href="/about">About</a> · <a href="/privacy">Privacy</a> · <a href="mailto:hello@downtheblockalerts.com">hello@downtheblockalerts.com</a></div></footer></body></html>`;
+<br><a href="/about">About</a> · <a href="/privacy">Privacy</a> · <a href="mailto:hello@downtheblockalerts.com">hello@downtheblockalerts.com</a></div></footer>
+<script>(function(){try{var q=new URLSearchParams(location.search),c=function(v){return (v||"").toLowerCase().replace(/[^a-z0-9_-]/g,"").slice(0,40)};var s=c(q.get("utm_source"));if(s&&!localStorage.getItem("dtb_src"))localStorage.setItem("dtb_src",s+"/"+c(q.get("utm_campaign")));var v=localStorage.getItem("dtb_src");if(v)document.querySelectorAll('input[name="src"]').forEach(function(i){i.value=v})}catch(e){}})()</script></body></html>`;
 }
 
 export function subscribeForm(prefill = "", heading = "Want a heads-up about your street?"): string {
@@ -85,7 +86,7 @@ ${heading ? `<h2>${h(heading)}</h2>` : ""}<div class="fields">
 <div><label class="f" for="em">Email</label><input type="email" id="em" name="email" required autocomplete="email" placeholder="you@example.com"></div>
 <div><label class="f" for="rad">How far away</label><select id="rad" name="radius"><option value="0.25">¼ mile</option><option value="0.5" selected>½ mile</option><option value="1">1 mile</option></select></div>
 <label class="check full"><input type="checkbox" name="weekly" value="1" checked> Also send me a weekly email with the biggest projects around the county</label>
-<input type="text" name="website" class="sr" tabindex="-1" autocomplete="off" aria-hidden="true">
+<input type="text" name="website" class="sr" tabindex="-1" autocomplete="off" aria-hidden="true"><input type="hidden" name="src" value="">
 <div class="full"><button type="submit">Sign me up</button></div></div>
 <p class="fine">It's free. You'll only hear from us when something near you is on an agenda, and you can stop any time. <a href="/privacy">How we handle your email</a>.</p></form>`;
 }
@@ -265,7 +266,7 @@ export function comingSoonPage(env: Env, joined: boolean): string {
     ? `<p class="callout" style="font-weight:600">Thanks, you're on the list. We'll email you when it opens.</p>`
     : `<form class="signup" method="post" action="/early"><h2>Be first to know when it opens</h2><div class="fields" style="grid-template-columns:1fr">
 <div><label class="f" for="em">Email</label><input type="email" id="em" name="email" required autocomplete="email" placeholder="you@example.com"></div>
-<input type="text" name="website" class="sr" tabindex="-1" autocomplete="off" aria-hidden="true">
+<input type="text" name="website" class="sr" tabindex="-1" autocomplete="off" aria-hidden="true"><input type="hidden" name="src" value="">
 <div><button type="submit">Tell me when it opens</button></div></div><p class="fine">One email at launch. Nothing else. <a href="/privacy">Privacy</a>.</p></form>`;
   return `${head(`${env.SITE_NAME}: coming soon`, `<meta name="robots" content="noindex">`)}<body>
 <header class="site-head"><div class="wrap"><span class="logo">${LOGO}<span>${h(env.SITE_NAME)}</span></span></div></header>
@@ -273,7 +274,8 @@ export function comingSoonPage(env: Env, joined: boolean): string {
 <h1>Know what's being built down the block.</h1>
 <p class="lede">Free email alerts when a project near your address comes up at a planning hearing in Contra Costa County or one of its cities. We read the city agendas so you don't have to.</p>
 ${form}</section>${STEPS}</main>
-<footer class="site-foot"><div class="wrap" style="max-width:680px">Questions? Email <a href="mailto:hello@downtheblockalerts.com">hello@downtheblockalerts.com</a>.</div></footer></body></html>`;
+<footer class="site-foot"><div class="wrap" style="max-width:680px">Questions? Email <a href="mailto:hello@downtheblockalerts.com">hello@downtheblockalerts.com</a>.</div></footer>
+<script>(function(){try{var q=new URLSearchParams(location.search),c=function(v){return (v||"").toLowerCase().replace(/[^a-z0-9_-]/g,"").slice(0,40)};var s=c(q.get("utm_source"));if(s&&!localStorage.getItem("dtb_src"))localStorage.setItem("dtb_src",s+"/"+c(q.get("utm_campaign")));var v=localStorage.getItem("dtb_src");if(v)document.querySelectorAll('input[name="src"]').forEach(function(i){i.value=v})}catch(e){}})()</script></body></html>`;
 }
 
 export function proPage(env: Env): string {
