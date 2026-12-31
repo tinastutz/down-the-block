@@ -3,7 +3,7 @@ import { emailLayout, emailsEnabled, sendEmail } from "./email";
 import { geocode } from "./geocode";
 import { handleEmail } from "./inbound";
 import { aboutPage, comingSoonPage, homePage, itemPage, message, placePage, placesIndex, privacyPage, proPage, type ItemRow } from "./pages";
-import { PROJECT_LISTS } from "./projectLists";
+import { PROJECT_LISTS, runProjectLists } from "./projectLists";
 import { backfillDone, runBackfill, runCollection, runDigest } from "./pipeline";
 import { JURISDICTION_NAMES, NOTICE_CITIES, SOURCES } from "./sources/registry";
 import type { Env } from "./types";
@@ -26,6 +26,8 @@ function cookie(req: Request, name: string): string | undefined {
 function previewGate(req: Request, env: Env, url: URL): Response | null {
   if (env.SITE_LIVE === "true") return null;
   if (url.pathname === "/robots.txt") return null;
+  // Links inside emails must work for anyone who got one, preview cookie or not.
+  if (["/confirm", "/unsubscribe", "/privacy"].includes(url.pathname)) return null;
   const q = url.searchParams.get("preview");
   if (env.PREVIEW_KEY && q === env.PREVIEW_KEY) {
     url.searchParams.delete("preview");
@@ -97,11 +99,21 @@ async function confirm(env: Env, token: string): Promise<Response> {
   return html(message(env, "You're all set", `We'll email you when a land-use hearing is coming up near ${h(s.address)}. Know a neighbor who'd want this? Send them to ${h(env.SITE_URL)}.`));
 }
 
-async function unsubscribe(env: Env, token: string): Promise<Response> {
-  const s = await env.DB.prepare("SELECT id, address FROM subscribers WHERE token = ?").bind(token).first<{ id: number; address: string }>();
-  if (!s) return html(message(env, "Link not found", "That link isn't valid."), 404);
-  await env.DB.prepare("UPDATE subscribers SET unsubscribed_at = ? WHERE id = ?").bind(nowIso(), s.id).run();
-  return html(message(env, "Unsubscribed", `You won't get any more emails about ${h(s.address)}.`));
+/** GET shows a button (so link scanners can't unsubscribe anyone); POST unsubscribes, which is also what mail apps' one-click button sends. */
+async function unsubscribe(req: Request, env: Env, url: URL): Promise<Response> {
+  const token = url.searchParams.get("t") ?? "";
+  const all = url.searchParams.get("all") === "1";
+  const s = await env.DB.prepare("SELECT id, email, address, unsubscribed_at FROM subscribers WHERE token = ?").bind(token)
+    .first<{ id: number; email: string; address: string; unsubscribed_at: string | null }>();
+  if (!s) return html(message(env, "Link not found", "That unsubscribe link isn't valid. Reply to any of our emails and we'll take you off by hand."), 404);
+  if (req.method === "POST") {
+    if (all) await env.DB.prepare("UPDATE subscribers SET unsubscribed_at = COALESCE(unsubscribed_at, ?) WHERE email = ?").bind(nowIso(), s.email).run();
+    else await env.DB.prepare("UPDATE subscribers SET unsubscribed_at = COALESCE(unsubscribed_at, ?) WHERE id = ?").bind(nowIso(), s.id).run();
+    return html(message(env, "You're unsubscribed", all ? "You won't get any more emails from us." : `You won't get any more emails about ${h(s.address)}. <a href="/unsubscribe?t=${h(token)}&all=1">Stop all our emails instead</a>.`));
+  }
+  const what = all ? "all emails from Down the Block" : `alerts for ${h(s.address)}`;
+  return html(message(env, "Unsubscribe?", `${s.unsubscribed_at && !all ? "You're already unsubscribed from these alerts." : `This stops ${what}.`}
+<form method="post" action="/unsubscribe?t=${h(token)}${all ? "&all=1" : ""}" style="margin-top:14px"><button type="submit">Unsubscribe</button></form>`));
 }
 
 async function joinWaitlist(req: Request, env: Env): Promise<Response> {
@@ -136,7 +148,7 @@ async function adminPage(env: Env): Promise<Response> {
 <b>Accuracy:</b> ${accuracy} (goal 95%)<br><b>Land-use items:</b> ${lu.n}, ${lu.located ?? 0} placed on the map<br>
 <b>Items by status:</b> ${items.results.map((r) => `${h(r.status)} ${r.n}`).join(", ")}<br>
 <b>Emails:</b> ${!emailsEnabled(env) ? `off${env.SEND_EMAILS !== "false" && !env.MAILING_ADDRESS ? " (mailing address missing)" : ""}` : env.SEND_EMAILS === "test" ? "test addresses only" : "on"} · <b>Site:</b> ${env.SITE_LIVE === "true" ? "public" : "preview only"} · <b>Summary model:</b> ${h(env.SUMMARY_MODEL)}</div>
-<div class="card"><form method="post" action="/admin/run" style="display:inline"><button>Read agendas now</button></form> <form method="post" action="/admin/backfill" style="display:inline"><button>Load agendas since Oct 1</button></form>
+<div class="card"><form method="post" action="/admin/run" style="display:inline"><button>Read agendas now</button></form> <form method="post" action="/admin/backfill" style="display:inline"><button>Load agendas since Oct 1</button></form> <form method="post" action="/admin/list" style="display:inline"><button>Read one city project list</button></form>
 <p class="note">Last run: ${run ? `${h(run.kind)} ${h(run.started_at)}` : "never"}</p><pre style="white-space:pre-wrap;font-size:12px">${h(run?.log ?? "")}</pre></div>
 <div class="card"><h2>Check accuracy</h2><p class="note">Open the official agenda and mark each item. Unchecked items are first.</p><table>
 ${recent.results.map((r) => `<tr><td>${h(r.starts_at.slice(0, 10))}<br>${h(JURISDICTION_NAMES[r.jurisdiction] ?? r.jurisdiction)}</td><td><b>${h(r.headline)}</b><br><span class="note">${h(r.raw_title.slice(0, 200))}</span><br>Address: ${h(JSON.parse(r.addresses || "[]").join("; ") || "none")} → ${h(r.geocode_match ?? "not placed")}
@@ -179,7 +191,14 @@ export default {
       if (path === "/admin/run" && req.method === "POST") {
         // Runs while the page waits (a background task would be cut off after 30 seconds).
         // Summaries are capped at 8 here; the 3-hourly scheduled run does the rest.
-        await runCollection(env, undefined, 8);
+        await runCollection(env, undefined, 8, false);
+        return new Response(null, { status: 303, headers: { location: "/admin" } });
+      }
+      if (path === "/admin/list" && req.method === "POST") {
+        // One city project list per press; the scheduled runs read the rest.
+        const log = { lines: [] as string[], add(l: string) { this.lines.push(`${new Date().toISOString().slice(11, 19)} ${l}`); } };
+        await runProjectLists(env, log, 1);
+        await env.DB.prepare("INSERT INTO runs (kind, started_at, finished_at, log) VALUES ('lists', ?, ?, ?)").bind(nowIso(), nowIso(), log.lines.join("\n")).run();
         return new Response(null, { status: 303, headers: { location: "/admin" } });
       }
       if (path === "/admin/backfill" && req.method === "POST") {
@@ -225,7 +244,7 @@ export default {
     }
     if (path === "/subscribe" && req.method === "POST") return subscribe(req, env);
     if (path === "/confirm") return confirm(env, url.searchParams.get("t") ?? "");
-    if (path === "/unsubscribe") return unsubscribe(env, url.searchParams.get("t") ?? "");
+    if (path === "/unsubscribe") return unsubscribe(req, env, url);
     if (path === "/pro") return req.method === "POST" ? joinWaitlist(req, env) : html(proPage(env));
     if (path === "/about") return html(aboutPage(env));
     if (path === "/privacy") return html(privacyPage(env));

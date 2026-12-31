@@ -46,22 +46,30 @@ List each distinct development project: new buildings, homes, additions that nee
 Be exact: copy addresses, file numbers and numbers of homes only as they appear. Never guess a location or a status. Addresses must be the project site, never a city office or contact.
 Write for a resident with no planning background.`;
 
-async function hash(text: string): Promise<string> {
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+async function hashBytes(bytes: Uint8Array): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(d)].slice(0, 12).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function hash(text: string): Promise<string> {
+  return hashBytes(new TextEncoder().encode(text));
 }
 
 const UA = "DownTheBlock/0.1 (+https://downtheblockalerts.com/about; hello@downtheblockalerts.com)";
 
-/** Reads each enabled list at most once a day; returns how many new projects were stored. */
-export async function runProjectLists(env: Env, log: RunLog, force = false): Promise<number> {
+/** Reads up to `max` enabled lists not yet read today, oldest first; returns how many new projects were stored. */
+export async function runProjectLists(env: Env, log: RunLog, max = 1): Promise<number> {
   if (!env.ANTHROPIC_API_KEY) return 0;
   const today = pacificDate(new Date());
+  const reads = await env.DB.prepare("SELECT list_id, read_on, content_hash, baseline_done FROM list_reads").all<{ list_id: string; read_on: string | null; content_hash: string | null; baseline_done: number }>();
+  const due = PROJECT_LISTS.filter((l) => l.enabled)
+    .map((l) => ({ list: l, prev: reads.results.find((r) => r.list_id === l.id) }))
+    .filter((x) => x.prev?.read_on !== today)
+    .sort((a, b) => (a.prev?.read_on ?? "").localeCompare(b.prev?.read_on ?? ""))
+    .slice(0, max);
+  if (due.length === 0) { log.add("project lists: all read today"); return 0; }
   let added = 0;
-  for (const list of PROJECT_LISTS.filter((l) => l.enabled)) {
-    const prev = await env.DB.prepare("SELECT read_on, content_hash, baseline_done FROM list_reads WHERE list_id = ?").bind(list.id)
-      .first<{ read_on: string; content_hash: string; baseline_done: number }>();
-    if (!force && prev?.read_on === today) continue;
+  for (const { list, prev } of due) {
     try {
       const res = await fetch(list.url, { headers: { "user-agent": UA, accept: "text/html,application/pdf;q=0.9,*/*;q=0.5" }, redirect: "follow" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -71,11 +79,8 @@ export async function runProjectLists(env: Env, log: RunLog, force = false): Pro
       let content: Anthropic.ContentBlockParam[];
       let fingerprint: string;
       if (isPdf) {
-        let bin = "";
-        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        const b64 = btoa(bin);
-        fingerprint = await hash(b64);
-        content = [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: b64 }, title: `${list.city} project list` }];
+        fingerprint = await hashBytes(bytes);
+        content = [{ type: "document", source: { type: "url", url: list.url }, title: `${list.city} project list` }];
       } else {
         const text = htmlToText(new TextDecoder().decode(bytes));
         if (/access denied|are you a robot|verify you are human|captcha/i.test(text.slice(0, 2000))) throw new Error("the site turned the reader away");
@@ -85,7 +90,7 @@ export async function runProjectLists(env: Env, log: RunLog, force = false): Pro
       await env.DB.prepare(
         "INSERT INTO list_reads (list_id, read_on, content_hash, baseline_done, note) VALUES (?, ?, ?, ?, NULL) ON CONFLICT(list_id) DO UPDATE SET read_on = excluded.read_on, note = NULL",
       ).bind(list.id, today, prev?.content_hash ?? "", prev?.baseline_done ?? 0).run();
-      if (!force && prev?.content_hash === fingerprint) { log.add(`${list.id}: unchanged`); continue; }
+      if (prev?.content_hash && prev.content_hash === fingerprint) { log.add(`${list.id}: unchanged`); continue; }
       content.push({ type: "text", text: `City: ${list.city}\nList the development projects on this list.` });
       const out = await new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }).messages.parse({
         model: env.SUMMARY_MODEL, max_tokens: 32000, system: SYSTEM,
@@ -94,9 +99,10 @@ export async function runProjectLists(env: Env, log: RunLog, force = false): Pro
       });
       if (out.stop_reason !== "end_turn" || !out.parsed_output) throw new Error(`no usable list analysis: ${out.stop_reason}`);
       const baseline = !prev?.baseline_done;
-      const n = await storeListProjects(env, list, today, out.parsed_output.projects, baseline);
-      await env.DB.prepare("UPDATE list_reads SET content_hash = ?, baseline_done = 1 WHERE list_id = ?").bind(fingerprint, list.id).run();
-      log.add(`${list.id}: ${out.parsed_output.projects.length} projects listed, ${n} new${baseline ? " (first read, no alerts)" : ""}`);
+      const { added: n, more } = await storeListProjects(env, list, today, out.parsed_output.projects, baseline);
+      // If we stopped early, leave the fingerprint so the next read stores the rest.
+      await env.DB.prepare("UPDATE list_reads SET content_hash = ?, baseline_done = ?, read_on = ? WHERE list_id = ?").bind(more ? "" : fingerprint, more ? prev?.baseline_done ?? 0 : 1, more ? "" : today, list.id).run();
+      log.add(`${list.id}: ${out.parsed_output.projects.length} projects listed, ${n} new${baseline ? " (first read, no alerts)" : ""}${more ? "; the rest are stored on the next read" : ""}`);
       added += n;
     } catch (e) {
       const msg = (e as Error).message.slice(0, 300);
@@ -111,11 +117,14 @@ export async function runProjectLists(env: Env, log: RunLog, force = false): Pro
 
 type ListProject = z.infer<typeof ListAnalysis>["projects"][number];
 
-async function storeListProjects(env: Env, list: ProjectList, today: string, projects: ListProject[], baseline: boolean): Promise<number> {
+const MAX_NEW_PER_READ = 60;
+
+async function storeListProjects(env: Env, list: ProjectList, today: string, projects: ListProject[], baseline: boolean): Promise<{ added: number; more: boolean }> {
   const now = nowIso();
   const meetingId = `${list.id}:${today}`;
   let added = 0;
   for (const p of projects) {
+    if (added >= MAX_NEW_PER_READ) return { added, more: true };
     if (!p.is_land_use) continue;
     const key = slugify(p.file_number || p.addresses[0] || p.name, 60);
     if (!key) continue;
@@ -130,12 +139,12 @@ async function storeListProjects(env: Env, list: ProjectList, today: string, pro
         `INSERT INTO items (id, meeting_id, slug, file_number, raw_title, documents, status, first_seen, alerted_at)
          VALUES (?, ?, ?, ?, ?, ?, 'new', ?, ?)`,
       ).bind(id, meetingId, `${list.jurisdiction}/list-${key}`, p.file_number || null, p.name, JSON.stringify([{ name: `${list.city} project list`, url: list.url }]), now, baseline ? "baseline" : null).run();
-      await saveAnalysis(env, id, p, list.city);
+      await saveAnalysis(env, id, p, list.city, !baseline);
       added++;
     }
     await env.DB.prepare(
       "INSERT INTO item_status (item_id, status, note, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(item_id) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = excluded.updated_at",
     ).bind(id, p.status, p.status_note.slice(0, 300), now).run();
   }
-  return added;
+  return { added, more: false };
 }

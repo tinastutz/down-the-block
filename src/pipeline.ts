@@ -160,9 +160,9 @@ export function jurisdictionFromCity(city?: string): string {
   return "contra-costa-county";
 }
 
-export async function saveAnalysis(env: Env, itemId: string, a: ItemAnalysis, city: string | undefined) {
+export async function saveAnalysis(env: Env, itemId: string, a: ItemAnalysis, city: string | undefined, geocodeIt = true) {
   let lat: number | null = null, lon: number | null = null, match: string | null = null;
-  if (a.is_land_use) {
+  if (a.is_land_use && geocodeIt) {
     for (const addr of a.addresses) {
       const g = await geocode(addr, city);
       if (g) { lat = g.lat; lon = g.lon; match = g.matched; break; }
@@ -323,7 +323,7 @@ export async function sendWeeklyDigest(env: Env, log: RunLog) {
   const listText = top.results.map((t) => `- ${t.headline} (${JURISDICTION_NAMES[t.jurisdiction] ?? t.jurisdiction}, ${formatMeetingTime(t.starts_at)})\n  ${env.SITE_URL}/item/${t.slug}`).join("\n");
   let sent = 0;
   for (const s of subs.results) {
-    const unsub = `${env.SITE_URL}/unsubscribe?t=${s.token}`;
+    const unsub = `${env.SITE_URL}/unsubscribe?t=${s.token}&all=1`;
     const r = await sendEmail(env, {
       to: s.email,
       subject: `This week in Contra Costa land use: ${top.results[0].headline}`,
@@ -336,11 +336,12 @@ export async function sendWeeklyDigest(env: Env, log: RunLog) {
   log.add(`digest: ${sent} sent`);
 }
 
-export async function runCollection(env: Env, only?: string, analyzeLimit = MAX_ANALYSES_PER_RUN): Promise<string[]> {
+export async function runCollection(env: Env, only?: string, analyzeLimit = MAX_ANALYSES_PER_RUN, withLists = true): Promise<string[]> {
   const log = newLog();
   const id = await startRun(env, "collect");
   await collectAll(env, log, only);
-  if (!only) await runProjectLists(env, log);
+  // One city project list per run at most; big lists are too heavy to read alongside everything else.
+  if (!only && withLists) await runProjectLists(env, log, 1);
   await analyzePending(env, log, analyzeLimit);
   await readableSlugs(env, log);
   await sendAlerts(env, log);

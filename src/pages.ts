@@ -87,7 +87,7 @@ ${heading ? `<h2>${h(heading)}</h2>` : ""}<div class="fields">
 <label class="check full"><input type="checkbox" name="weekly" value="1" checked> Also send me a weekly email with the biggest projects around the county</label>
 <input type="text" name="website" class="sr" tabindex="-1" autocomplete="off" aria-hidden="true">
 <div class="full"><button type="submit">Sign me up</button></div></div>
-<p class="fine">It's free. You'll only hear from us when something near you is on an agenda, and you can stop any time.</p></form>`;
+<p class="fine">It's free. You'll only hear from us when something near you is on an agenda, and you can stop any time. <a href="/privacy">How we handle your email</a>.</p></form>`;
 }
 
 export interface ItemRow {
@@ -266,7 +266,7 @@ export function comingSoonPage(env: Env, joined: boolean): string {
     : `<form class="signup" method="post" action="/early"><h2>Be first to know when it opens</h2><div class="fields" style="grid-template-columns:1fr">
 <div><label class="f" for="em">Email</label><input type="email" id="em" name="email" required autocomplete="email" placeholder="you@example.com"></div>
 <input type="text" name="website" class="sr" tabindex="-1" autocomplete="off" aria-hidden="true">
-<div><button type="submit">Tell me when it opens</button></div></div><p class="fine">One email at launch. Nothing else.</p></form>`;
+<div><button type="submit">Tell me when it opens</button></div></div><p class="fine">One email at launch. Nothing else. <a href="/privacy">Privacy</a>.</p></form>`;
   return `${head(`${env.SITE_NAME}: coming soon`, `<meta name="robots" content="noindex">`)}<body>
 <header class="site-head"><div class="wrap"><span class="logo">${LOGO}<span>${h(env.SITE_NAME)}</span></span></div></header>
 <main class="wrap" style="max-width:680px"><section class="hero"><span class="eyebrow">Launching January 2027</span>
@@ -303,6 +303,16 @@ export function aboutPage(env: Env): string {
 }
 
 export function privacyPage(env: Env): string {
-  return layout(env, { title: `Privacy | ${env.SITE_NAME}`, body: `<div class="card"><h1>Privacy</h1>
-<p>We keep your email address, the address you want alerts for, and your alert settings, only to send you the emails you asked for. We don't sell or share them. We use Resend to send email and Cloudflare to run the site. You can unsubscribe from any email, and we'll delete your details if you reply asking us to.</p></div>` });
+  return layout(env, { title: `Privacy | ${env.SITE_NAME}`, body: `<div class="card" style="max-width:720px"><h1>Privacy</h1>
+<p>We keep as little about you as we can.</p>
+<h2>What we keep</h2><ul>
+<li>Your email address.</li>
+<li>The address you want alerts for, and the map location we look up for it, so we can tell what's nearby.</li>
+<li>How far away counts for you, and whether you want the weekly email.</li>
+<li>If you joined the Pro waitlist: your email, the role you picked and any note you wrote.</li></ul>
+<h2>What we do with it</h2>
+<p>Only send you the emails you asked for. We don't sell or share it, and we don't show ads. We use Resend to send email and Cloudflare to run the site and store this information. To find your address on a map we send it, without your email, to the U.S. Census Bureau's free address lookup.</p>
+<h2>Stopping and deleting</h2>
+<p>Every email has an unsubscribe link at the bottom, and one click stops it. If you'd like us to delete everything we have about you, email <a href="mailto:hello@downtheblockalerts.com">hello@downtheblockalerts.com</a> and we'll do it.</p>
+<p class="fine">Project summaries on this site come from public agendas and are written with AI. Nothing you give us is used to write them.</p></div>` });
 }
