@@ -58,15 +58,16 @@ function hash(text: string): Promise<string> {
 const UA = "DownTheBlock/0.1 (+https://downtheblockalerts.com/about; hello@downtheblockalerts.com)";
 
 /** Reads up to `max` enabled lists not yet read today, oldest first; returns how many new projects were stored. */
-export async function runProjectLists(env: Env, log: RunLog, max = 1): Promise<number> {
+export async function runProjectLists(env: Env, log: RunLog, max = 1, manual = false): Promise<number> {
   if (!env.ANTHROPIC_API_KEY) return 0;
   const today = pacificDate(new Date());
   const reads = await env.DB.prepare("SELECT list_id, read_on, content_hash, baseline_done FROM list_reads").all<{ list_id: string; read_on: string | null; content_hash: string | null; baseline_done: number }>();
   const due = PROJECT_LISTS.filter((l) => l.enabled)
     .map((l) => ({ list: l, prev: reads.results.find((r) => r.list_id === l.id) }))
     // A list counts as read today only if that read finished (it left a fingerprint).
-    .filter((x) => x.prev?.read_on !== today || !x.prev?.content_hash)
-    .sort((a, b) => (a.prev?.read_on ?? "").localeCompare(b.prev?.read_on ?? ""))
+    // A press of the dashboard button also retries a list that failed earlier today, after the untried ones.
+    .filter((x) => x.prev?.read_on !== today || !x.prev?.content_hash || (manual && x.prev.content_hash === "error"))
+    .sort((a, b) => Number(a.prev?.content_hash === "error") - Number(b.prev?.content_hash === "error") || (a.prev?.read_on ?? "").localeCompare(b.prev?.read_on ?? ""))
     .slice(0, max);
   if (due.length === 0) {
     log.add(`project lists: all ${PROJECT_LISTS.filter((l) => l.enabled).length} read today, nothing to do`);

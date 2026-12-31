@@ -198,7 +198,7 @@ export default {
       if (path === "/admin/list" && req.method === "POST") {
         // One city project list per press; the scheduled runs read the rest.
         const log = { lines: [] as string[], add(l: string) { this.lines.push(`${new Date().toISOString().slice(11, 19)} ${l}`); } };
-        await runProjectLists(env, log, 1);
+        await runProjectLists(env, log, 1, true);
         await env.DB.prepare("INSERT INTO runs (kind, started_at, finished_at, log) VALUES ('lists', ?, ?, ?)").bind(nowIso(), nowIso(), log.lines.join("\n")).run();
         return new Response(null, { status: 303, headers: { location: "/admin" } });
       }
