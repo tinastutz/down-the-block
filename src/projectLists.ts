@@ -8,10 +8,10 @@ import type { Env } from "./types";
 import { nowIso, pacificDate, slugify } from "./util";
 
 /** A city page or PDF that lists development projects, including ones approved by staff without a hearing. */
-export interface ProjectList { id: string; jurisdiction: string; city: string; url: string; enabled: boolean; note?: string; }
+export interface ProjectList { id: string; jurisdiction: string; city: string; url: string; altUrl?: string; enabled: boolean; note?: string; }
 
 export const PROJECT_LISTS: ProjectList[] = [
-  { id: "list:richmond", jurisdiction: "richmond", city: "Richmond", url: "https://www.richmondca.gov/DocumentCenter/View/78385", enabled: true,
+  { id: "list:richmond", jurisdiction: "richmond", city: "Richmond", url: "https://www.richmondca.gov/DocumentCenter/View/78385", altUrl: "https://www.ci.richmond.ca.us/DocumentCenter/View/78385", enabled: true,
     note: "Projects Under Review by Neighborhood Council PDF, updated monthly" },
   { id: "list:san-ramon", jurisdiction: "san-ramon", city: "San Ramon", url: "https://sanramon.ca.gov/PendingHousingProjects", enabled: true,
     note: "Pending housing projects page; public web page, read once a day" },
@@ -75,8 +75,12 @@ export async function runProjectLists(env: Env, log: RunLog, max = 1): Promise<n
   let added = 0;
   for (const { list, prev } of due) {
     try {
-      const res = await fetch(list.url, { headers: { "user-agent": UA, accept: "text/html,application/pdf;q=0.9,*/*;q=0.5" }, redirect: "follow" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const get = (u: string) => fetch(u, { headers: { "user-agent": UA, accept: "text/html,application/pdf;q=0.9,*/*;q=0.5" }, redirect: "follow", signal: AbortSignal.timeout(45000) });
+      let res = await get(list.url).catch((e: Error) => new Response(null, { status: 599, statusText: e.message }));
+      // Same document on the city's other web address, if the first one times out or errors.
+      if (!res.ok && list.altUrl) res = await get(list.altUrl).catch((e: Error) => new Response(null, { status: 599, statusText: e.message }));
+      if (!res.ok) throw new Error(`HTTP ${res.status}${res.status === 522 || res.status === 599 ? " (the city's server didn't answer in time)" : ""}`);
+      const docUrl = res.url || list.url;
       const type = res.headers.get("content-type") ?? "";
       const bytes = new Uint8Array(await res.arrayBuffer());
       const isPdf = type.includes("pdf") || (bytes[0] === 0x25 && bytes[1] === 0x50);
@@ -84,7 +88,7 @@ export async function runProjectLists(env: Env, log: RunLog, max = 1): Promise<n
       let fingerprint: string;
       if (isPdf) {
         fingerprint = await hashBytes(bytes);
-        content = [{ type: "document", source: { type: "url", url: list.url }, title: `${list.city} project list` }];
+        content = [{ type: "document", source: { type: "url", url: docUrl }, title: `${list.city} project list` }];
       } else {
         const text = htmlToText(new TextDecoder().decode(bytes));
         if (/access denied|are you a robot|verify you are human|captcha/i.test(text.slice(0, 2000))) throw new Error("the site turned the reader away");
