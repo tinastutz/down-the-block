@@ -100,9 +100,9 @@ export async function runProjectLists(env: Env, log: RunLog, max = 1): Promise<n
         log.add(`${list.id}: unchanged since the last read`);
         continue;
       }
-      content.push({ type: "text", text: `City: ${list.city}\nList the development projects on this list.` });
+      content.push({ type: "text", text: `City: ${list.city}\nList the development projects on this list. If there are more than 60, list the 60 that neighbors would care about most (new homes and buildings first) and keep each summary to two short sentences.` });
       const out = await new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }).messages.parse({
-        model: env.SUMMARY_MODEL, max_tokens: 32000, system: SYSTEM,
+        model: env.SUMMARY_MODEL, max_tokens: 16000, system: SYSTEM,
         output_config: { effort: "low", format: zodOutputFormat(ListAnalysis) },
         messages: [{ role: "user", content }],
       });
