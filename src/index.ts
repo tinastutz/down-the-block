@@ -149,7 +149,7 @@ async function adminPage(env: Env): Promise<Response> {
 <b>Accuracy:</b> ${accuracy} (goal 95%)<br><b>Land-use items:</b> ${lu.n}, ${lu.located ?? 0} placed on the map<br>
 <b>Items by status:</b> ${items.results.map((r) => `${h(r.status)} ${r.n}`).join(", ")}<br>
 <b>Emails:</b> ${!emailsEnabled(env) ? `off${env.SEND_EMAILS !== "false" && !env.MAILING_ADDRESS ? " (mailing address missing)" : ""}` : env.SEND_EMAILS === "test" ? "test addresses only" : "on"} · <b>Site:</b> ${env.SITE_LIVE === "true" ? "public" : "preview only"} · <b>Summary model:</b> ${h(env.SUMMARY_MODEL)}</div>
-<div class="card"><form method="post" action="/admin/run" style="display:inline"><button>Read agendas now</button></form> <form method="post" action="/admin/backfill" style="display:inline"><button>Load agendas since Oct 1</button></form> <form method="post" action="/admin/list" style="display:inline"><button>Read one city project list</button></form>
+<div class="card"><form method="post" action="/admin/run" style="display:inline"><button>Read agendas now</button></form> <form method="post" action="/admin/backfill" style="display:inline"><button>Load agendas since Oct 1</button></form> <form method="post" action="/admin/list" style="display:inline"><button>Read one city project list</button></form> <a href="/admin/export.json">Download summaries for review</a>
 <p class="note">Last run: ${run ? `${h(run.kind)} ${h(run.started_at)}` : "never"}</p><pre style="white-space:pre-wrap;font-size:12px">${h(run?.log ?? "")}</pre></div>
 <div class="card"><h2>Check accuracy</h2><p class="note">Open the official agenda and mark each item. Unchecked items are first.</p><table>
 ${recent.results.map((r) => `<tr><td>${h(r.starts_at.slice(0, 10))}<br>${h(JURISDICTION_NAMES[r.jurisdiction] ?? r.jurisdiction)}</td><td><b>${h(r.headline)}</b><br><span class="note">${h(r.raw_title.slice(0, 200))}</span><br>Address: ${h(JSON.parse(r.addresses || "[]").join("; ") || "none")} → ${h(r.geocode_match ?? "not placed")}
@@ -194,6 +194,32 @@ export default {
         // Summaries are capped at 8 here; the 3-hourly scheduled run does the rest.
         await runCollection(env, undefined, 8, false);
         return new Response(null, { status: 303, headers: { location: "/admin" } });
+      }
+      if (path === "/admin/export.json" && req.method === "GET") {
+        // Every summarized land-use item with its source, for an independent accuracy review.
+        const rows = await env.DB.prepare(
+          `SELECT i.id, m.jurisdiction, m.source, m.body, m.starts_at, m.location, m.agenda_url, m.meeting_url, i.raw_title, i.raw_text, i.documents,
+                  i.agenda_number, i.file_number, i.headline, i.summary, i.project_type, i.units, i.addresses, i.apns, i.geocode_match, i.slug,
+                  st.status AS list_status, st.note AS list_note
+             FROM items i JOIN meetings m ON m.id = i.meeting_id LEFT JOIN item_status st ON st.item_id = i.id
+            WHERE i.is_land_use = 1 AND i.summarized_at IS NOT NULL ORDER BY m.jurisdiction, m.starts_at`,
+        ).all<Record<string, string | number | null>>();
+        const kind = (src: string) => src === "ceqanet" ? "state environmental notice (CEQAnet)" : src.startsWith("list:") ? "city project list" : src.startsWith("email") ? "agenda notice email" : "meeting agenda";
+        const items = rows.results.map((r) => ({
+          id: r.id, city: JURISDICTION_NAMES[String(r.jurisdiction)] ?? r.jurisdiction, source_type: kind(String(r.source)),
+          source_url: r.agenda_url ?? r.meeting_url, other_documents: JSON.parse(String(r.documents ?? "[]")),
+          page_url: `${env.SITE_URL}/item/${r.slug}`,
+          source_title: r.raw_title, source_text: r.raw_text,
+          extracted: {
+            body: r.body, date: r.starts_at, location: r.location, agenda_number: r.agenda_number, file_number: r.file_number,
+            addresses: JSON.parse(String(r.addresses ?? "[]")), parcel_numbers: JSON.parse(String(r.apns ?? "[]")), geocoded_as: r.geocode_match,
+            project_type: r.project_type, units: r.units, status: r.list_status, status_note: r.list_note,
+          },
+          headline: r.headline, summary: r.summary,
+        }));
+        return new Response(JSON.stringify({ exported_at: nowIso(), count: items.length, items }, null, 2), {
+          headers: { "content-type": "application/json", "content-disposition": "attachment; filename=summaries.json" },
+        });
       }
       if (path === "/admin/list" && req.method === "POST") {
         // One city project list per press; the scheduled runs read the rest.
