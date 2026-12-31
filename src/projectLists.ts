@@ -64,10 +64,14 @@ export async function runProjectLists(env: Env, log: RunLog, max = 1): Promise<n
   const reads = await env.DB.prepare("SELECT list_id, read_on, content_hash, baseline_done FROM list_reads").all<{ list_id: string; read_on: string | null; content_hash: string | null; baseline_done: number }>();
   const due = PROJECT_LISTS.filter((l) => l.enabled)
     .map((l) => ({ list: l, prev: reads.results.find((r) => r.list_id === l.id) }))
-    .filter((x) => x.prev?.read_on !== today)
+    // A list counts as read today only if that read finished (it left a fingerprint).
+    .filter((x) => x.prev?.read_on !== today || !x.prev?.content_hash)
     .sort((a, b) => (a.prev?.read_on ?? "").localeCompare(b.prev?.read_on ?? ""))
     .slice(0, max);
-  if (due.length === 0) { log.add("project lists: all read today"); return 0; }
+  if (due.length === 0) {
+    log.add(`project lists: all ${PROJECT_LISTS.filter((l) => l.enabled).length} read today, nothing to do`);
+    return 0;
+  }
   let added = 0;
   for (const { list, prev } of due) {
     try {
@@ -87,10 +91,11 @@ export async function runProjectLists(env: Env, log: RunLog, max = 1): Promise<n
         fingerprint = await hash(text);
         content = [{ type: "text", text: `Project list page text:\n${text.slice(0, 120000)}` }];
       }
-      await env.DB.prepare(
-        "INSERT INTO list_reads (list_id, read_on, content_hash, baseline_done, note) VALUES (?, ?, ?, ?, NULL) ON CONFLICT(list_id) DO UPDATE SET read_on = excluded.read_on, note = NULL",
-      ).bind(list.id, today, prev?.content_hash ?? "", prev?.baseline_done ?? 0).run();
-      if (prev?.content_hash && prev.content_hash === fingerprint) { log.add(`${list.id}: unchanged`); continue; }
+      if (prev?.content_hash && prev.content_hash !== "error" && prev.content_hash === fingerprint) {
+        await env.DB.prepare("UPDATE list_reads SET read_on = ?, note = NULL WHERE list_id = ?").bind(today, list.id).run();
+        log.add(`${list.id}: unchanged since the last read`);
+        continue;
+      }
       content.push({ type: "text", text: `City: ${list.city}\nList the development projects on this list.` });
       const out = await new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }).messages.parse({
         model: env.SUMMARY_MODEL, max_tokens: 32000, system: SYSTEM,
@@ -101,13 +106,17 @@ export async function runProjectLists(env: Env, log: RunLog, max = 1): Promise<n
       const baseline = !prev?.baseline_done;
       const { added: n, more } = await storeListProjects(env, list, today, out.parsed_output.projects, baseline);
       // If we stopped early, leave the fingerprint so the next read stores the rest.
-      await env.DB.prepare("UPDATE list_reads SET content_hash = ?, baseline_done = ?, read_on = ? WHERE list_id = ?").bind(more ? "" : fingerprint, more ? prev?.baseline_done ?? 0 : 1, more ? "" : today, list.id).run();
+      // Marked read only now that the read finished.
+      await env.DB.prepare(
+        "INSERT INTO list_reads (list_id, read_on, content_hash, baseline_done, note) VALUES (?, ?, ?, ?, NULL) ON CONFLICT(list_id) DO UPDATE SET read_on = excluded.read_on, content_hash = excluded.content_hash, baseline_done = excluded.baseline_done, note = NULL",
+      ).bind(list.id, more ? "" : today, more ? "" : fingerprint, more ? prev?.baseline_done ?? 0 : 1).run();
       log.add(`${list.id}: ${out.parsed_output.projects.length} projects listed, ${n} new${baseline ? " (first read, no alerts)" : ""}${more ? "; the rest are stored on the next read" : ""}`);
       added += n;
     } catch (e) {
       const msg = (e as Error).message.slice(0, 300);
       await env.DB.prepare(
-        "INSERT INTO list_reads (list_id, read_on, note) VALUES (?, ?, ?) ON CONFLICT(list_id) DO UPDATE SET read_on = excluded.read_on, note = excluded.note",
+        // Tried today and failed: try again tomorrow, and let the other cities have their turn meanwhile.
+        "INSERT INTO list_reads (list_id, read_on, content_hash, note) VALUES (?, ?, 'error', ?) ON CONFLICT(list_id) DO UPDATE SET read_on = excluded.read_on, content_hash = 'error', note = excluded.note",
       ).bind(list.id, today, msg).run();
       log.add(`${list.id}: error: ${msg}`);
     }
